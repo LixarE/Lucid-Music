@@ -105,7 +105,7 @@ router.post('/youtube', (req, res) => {
     const ytDlpPath = fs.existsSync(path.join(__dirname, '..', isWin ? 'yt-dlp.exe' : 'yt-dlp')) 
       ? `"${path.join(__dirname, '..', isWin ? 'yt-dlp.exe' : 'yt-dlp')}"` 
       : 'yt-dlp';
-    const cmd = `${ytDlpPath} "${ytUrl}" -f "bestaudio[ext=m4a]/bestaudio" --extract-audio --audio-format m4a --audio-quality 0 -o "${outputTemplate}" --no-playlist --no-warnings --no-progress`;
+    const cmd = `${ytDlpPath} "${ytUrl}" -f "bestaudio[ext=m4a]/bestaudio" --extractor-args "youtube:player_client=android,web;player_skip=webpage,configs,js" --extract-audio --audio-format m4a --audio-quality 0 -o "${outputTemplate}" --no-playlist --no-warnings --no-progress`;
 
     exec(cmd, { maxBuffer: 100 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) { console.error('yt-dlp error:', stderr); return; }
