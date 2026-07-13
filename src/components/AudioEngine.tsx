@@ -1,0 +1,237 @@
+import React, { useRef, useEffect, useCallback, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import { usePlayerStore } from '@/store/playerStore';
+import { useTrackerStore } from '@/store/trackerStore';
+import { getYouTubeStream } from '@/api/youtube';
+import { getDownloadStatus } from '@/api/downloads';
+
+export function AudioEngine() {
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const {
+    currentSong, isPlaying, volume, isMuted, currentTime, repeat,
+    setIsPlaying, setCurrentTime, setDuration, setIsLoading, setIsBuffering,
+    playNext, seek,
+  } = usePlayerStore(useShallow(s => ({
+    currentSong: s.currentSong,
+    isPlaying: s.isPlaying,
+    volume: s.volume,
+    isMuted: s.isMuted,
+    currentTime: s.currentTime,
+    repeat: s.repeat,
+    setIsPlaying: s.setIsPlaying,
+    setCurrentTime: s.setCurrentTime,
+    setDuration: s.setDuration,
+    setIsLoading: s.setIsLoading,
+    setIsBuffering: s.setIsBuffering,
+    playNext: s.playNext,
+    seek: s.seek,
+  })));
+  const logPlay = useTrackerStore(s => s.logPlay);
+
+  const [resolvedUrl, setResolvedUrl] = useState<string | null>(null);
+  
+  // Tracking
+  const listenTimeRef = useRef(0);
+  const lastSongRef = useRef(currentSong);
+
+  useEffect(() => {
+    let interval: ReturnType<typeof setInterval>;
+    if (isPlaying && currentSong) {
+      interval = setInterval(() => {
+        listenTimeRef.current += 1;
+      }, 1000);
+    }
+    return () => clearInterval(interval);
+  }, [isPlaying, currentSong]);
+
+  useEffect(() => {
+    if (lastSongRef.current && lastSongRef.current.id !== currentSong?.id) {
+      if (listenTimeRef.current > 0) {
+        logPlay({
+          songId: lastSongRef.current.id,
+          title: lastSongRef.current.title,
+          artist: lastSongRef.current.artist,
+          albumArt: lastSongRef.current.albumArt,
+          listenDuration: listenTimeRef.current,
+          source: lastSongRef.current.source,
+        });
+        listenTimeRef.current = 0;
+      }
+    }
+    lastSongRef.current = currentSong;
+    
+    // Also handle unmount
+    return () => {
+      // We don't want to log on every re-render cleanup, so we skip the unmount log for simplicity, 
+      // or we just trust the song change. We can skip unmount to avoid duplicate logs in React StrictMode.
+    };
+  }, [currentSong?.id, logPlay]);
+
+  // Resolve stream URL when song changes
+  useEffect(() => {
+    // Immediately stop the old song from playing while we resolve the new URL
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.removeAttribute('src');
+      audioRef.current.load();
+    }
+
+    if (!currentSong) return;
+    setIsLoading(true);
+    setResolvedUrl(null);
+
+    const resolve = async () => {
+      try {
+        // Check if downloaded locally first
+        const status = await getDownloadStatus(currentSong.id);
+        if (status.downloaded) {
+          setResolvedUrl(`/api/downloads/stream/${currentSong.id}`);
+          return;
+        }
+
+        // JioSaavn has direct stream URL
+        if (currentSong.source === 'jiosaavn') {
+          if (currentSong.streamUrl) {
+            setResolvedUrl(currentSong.streamUrl);
+            return;
+          } else {
+            // Fetch missing stream URL (e.g. for local playlist songs)
+            const res = await fetch(`/api/jiosaavn/song/${currentSong.id}`);
+            const data = await res.json();
+            if (data.streamUrl) {
+              setResolvedUrl(data.streamUrl);
+              return;
+            }
+          }
+        }
+
+        // YouTube needs to fetch stream URL
+        if (currentSong.source === 'youtube') {
+          const streamData = await getYouTubeStream(currentSong.id);
+          setResolvedUrl(streamData.streamUrl);
+          return;
+        }
+
+        console.warn('No stream URL available for:', currentSong.id);
+      } catch (err) {
+        console.error('Stream URL resolution failed:', err);
+        setIsLoading(false);
+      }
+    };
+
+    resolve();
+  }, [currentSong?.id]);
+
+  // Load audio when URL resolved
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || !resolvedUrl) return;
+
+    audio.src = resolvedUrl;
+    audio.load();
+
+    // Play as soon as the browser has enough data — avoids the race between
+    // load() and play() which can cause autoplay to silently fail.
+    const onCanPlay = () => {
+      if (usePlayerStore.getState().isPlaying) {
+        audio.play().catch(err => {
+          console.warn('Autoplay blocked:', err);
+          setIsPlaying(false);
+        });
+      }
+      audio.removeEventListener('canplay', onCanPlay);
+    };
+    audio.addEventListener('canplay', onCanPlay);
+
+    return () => {
+      audio.removeEventListener('canplay', onCanPlay);
+    };
+  }, [resolvedUrl]);
+
+  // Play/pause control — only call play() if audio is already buffered.
+  // For new song loads, the 'canplay' listener above handles starting playback
+  // so we don't race against load() and corrupt isPlaying on AbortError.
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || !resolvedUrl) return;
+
+    if (isPlaying) {
+      // readyState >= 2 (HAVE_CURRENT_DATA) means the browser has data to play.
+      // If not ready yet, the canplay listener will fire and start playback.
+      if (audio.readyState >= 2) {
+        audio.play().catch(() => setIsPlaying(false));
+      }
+    } else {
+      audio.pause();
+    }
+  }, [isPlaying, resolvedUrl]);
+
+  // Volume
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.volume = isMuted ? 0 : Math.max(0, Math.min(1, volume));
+  }, [volume, isMuted]);
+
+  // Seek from store
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || !resolvedUrl) return;
+    if (Math.abs(audio.currentTime - currentTime) > 1.5) {
+      audio.currentTime = currentTime;
+    }
+  }, [currentTime]);
+
+  // MediaSession API
+  useEffect(() => {
+    if (!currentSong || !('mediaSession' in navigator)) return;
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: currentSong.title,
+      artist: currentSong.artist,
+      album: currentSong.album,
+      artwork: currentSong.albumArt ? [{ src: currentSong.albumArt, sizes: '512x512', type: 'image/jpeg' }] : [],
+    });
+    navigator.mediaSession.setActionHandler('play', () => setIsPlaying(true));
+    navigator.mediaSession.setActionHandler('pause', () => setIsPlaying(false));
+    navigator.mediaSession.setActionHandler('nexttrack', playNext);
+    navigator.mediaSession.setActionHandler('previoustrack', () => usePlayerStore.getState().playPrev());
+  }, [currentSong]);
+
+  const onTimeUpdate = useCallback(() => {
+    const audio = audioRef.current;
+    if (audio) setCurrentTime(audio.currentTime);
+  }, []);
+
+  const onLoadedMetadata = useCallback(() => {
+    const audio = audioRef.current;
+    if (audio) {
+      setDuration(audio.duration);
+      setIsLoading(false);
+    }
+  }, []);
+
+  const onEnded = useCallback(() => {
+    if (repeat === 'one') {
+      const audio = audioRef.current;
+      if (audio) { audio.currentTime = 0; audio.play(); }
+    } else {
+      playNext();
+    }
+  }, [repeat, playNext]);
+
+  const onWaiting = useCallback(() => setIsBuffering(true), []);
+  const onCanPlay = useCallback(() => { setIsBuffering(false); setIsLoading(false); }, []);
+  const onError = useCallback(() => { setIsLoading(false); setIsBuffering(false); }, []);
+
+  return (
+    <audio
+      ref={audioRef}
+      onTimeUpdate={onTimeUpdate}
+      onLoadedMetadata={onLoadedMetadata}
+      onEnded={onEnded}
+      onWaiting={onWaiting}
+      onCanPlay={onCanPlay}
+      onError={onError}
+    />
+  );
+}

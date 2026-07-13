@@ -1,0 +1,28 @@
+{
+  "name": "-backend",
+  "version": "1.0.0",
+  "description": " music streaming backend proxy",
+  "main": "index.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "nodemon index.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "crypto-js": "^4.2.0",
+    "express": "^4.19.2",
+    "jiosaavn-sdk": "^1.0.0",
+    "lowdb": "^3.0.0",
+    "morgan": "^1.10.0",
+    "node-fetch": "^2.7.0",
+    "spotify-uri": "^4.1.0",
+    "spotify-url-info": "^3.3.1",
+    "spotifydl-core": "^0.2.0",
+    "uuid": "^10.0.0",
+    "yt-search": "^2.13.1"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.4"
+  }
+}
