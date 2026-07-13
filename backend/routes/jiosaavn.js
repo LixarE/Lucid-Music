@@ -26,7 +26,8 @@ async function saavnApi(call, extraParams = '') {
   const res = await fetch(url, {
     headers: {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-      'Accept': 'application/json, text/plain, */*'
+      'Accept': 'application/json, text/plain, */*',
+      'X-Forwarded-For': '122.161.0.0' // Inject Indian IP to bypass geo-blocking on US Render servers
     }
   });
   if (!res.ok) throw new Error(`JioSaavn API error: ${res.status} for url: ${url}`);
@@ -41,6 +42,13 @@ async function saavnApi(call, extraParams = '') {
 function parseImage(img) {
   if (!img) return '';
   return img.replace('150x150', '500x500');
+}
+
+function toArray(obj) {
+  if (!obj) return [];
+  if (Array.isArray(obj)) return obj;
+  if (typeof obj === 'object') return Object.values(obj);
+  return [];
 }
 
 function transformSong(s) {
@@ -215,8 +223,8 @@ router.get('/artist/:id', async (req, res) => {
       id: data.artistId || data.id || req.params.id,
       name: data.name,
       image: parseImage(data.image),
-      topSongs: (data.topSongs || data.songs || []).map(transformSong),
-      topAlbums: (data.topAlbums || data.albums || []).map(transformAlbum)
+      topSongs: toArray(data.topSongs || data.songs).map(transformSong),
+      topAlbums: toArray(data.topAlbums || data.albums).map(transformAlbum)
     };
     res.json(artist);
   } catch (err) {
