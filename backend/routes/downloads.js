@@ -101,8 +101,9 @@ router.post('/youtube', (req, res) => {
     res.json({ success: true, message: 'Download started', id });
 
     const ytUrl = `https://www.youtube.com/watch?v=${id}`;
-    const ytDlpPath = fs.existsSync(path.join(__dirname, '..', 'yt-dlp.exe')) 
-      ? `"${path.join(__dirname, '..', 'yt-dlp.exe')}"` 
+    const isWin = process.platform === 'win32';
+    const ytDlpPath = fs.existsSync(path.join(__dirname, '..', isWin ? 'yt-dlp.exe' : 'yt-dlp')) 
+      ? `"${path.join(__dirname, '..', isWin ? 'yt-dlp.exe' : 'yt-dlp')}"` 
       : 'yt-dlp';
     const cmd = `${ytDlpPath} "${ytUrl}" -f "bestaudio[ext=m4a]/bestaudio" --extract-audio --audio-format m4a --audio-quality 0 -o "${outputTemplate}" --no-playlist --no-warnings --no-progress`;
 

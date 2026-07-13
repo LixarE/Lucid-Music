@@ -6,8 +6,9 @@ const fetch = require('node-fetch');
 const router = express.Router();
 
 // Check if yt-dlp is available, install if not
-const ytDlpPath = fs.existsSync(path.join(__dirname, '..', 'yt-dlp.exe')) 
-  ? `"${path.join(__dirname, '..', 'yt-dlp.exe')}"` 
+const isWin = process.platform === 'win32';
+const ytDlpPath = fs.existsSync(path.join(__dirname, '..', isWin ? 'yt-dlp.exe' : 'yt-dlp')) 
+  ? `"${path.join(__dirname, '..', isWin ? 'yt-dlp.exe' : 'yt-dlp')}"` 
   : 'yt-dlp';
 
 function runYtDlp(args) {

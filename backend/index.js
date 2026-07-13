@@ -14,8 +14,9 @@ app.use(express.json({ limit: '50mb' }));
 app.use(morgan('dev'));
 
 // Check yt-dlp
-const ytDlpPath = fs.existsSync(path.join(__dirname, 'yt-dlp.exe')) 
-  ? `"${path.join(__dirname, 'yt-dlp.exe')}"` 
+const isWin = process.platform === 'win32';
+const ytDlpPath = fs.existsSync(path.join(__dirname, isWin ? 'yt-dlp.exe' : 'yt-dlp')) 
+  ? `"${path.join(__dirname, isWin ? 'yt-dlp.exe' : 'yt-dlp')}"` 
   : 'yt-dlp';
 
 function checkYtDlp() {
