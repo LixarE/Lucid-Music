@@ -151,7 +151,7 @@ router.get('/stream', async (req, res) => {
     // Get best audio-only stream URL
     const url = `https://www.youtube.com/watch?v=${videoId}`;
     const json = await runYtDlp(
-      `${url} -f "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio" --extractor-args "youtube:player_client=android" --dump-json --no-playlist --no-warnings`
+      `${url} -f "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio" --extractor-args "youtube:player_client=ios" --dump-json --no-playlist --no-warnings --rm-cache-dir`
     );
 
     const info = JSON.parse(json);
@@ -206,7 +206,7 @@ router.get('/info', async (req, res) => {
     if (!videoId) return res.status(400).json({ error: 'videoId required' });
 
     const url = `https://www.youtube.com/watch?v=${videoId}`;
-    const json = await runYtDlp(`${url} --extractor-args "youtube:player_client=android" --dump-json --no-playlist --no-warnings`);
+    const json = await runYtDlp(`${url} --extractor-args "youtube:player_client=ios" --dump-json --no-playlist --no-warnings --rm-cache-dir`);
     const info = JSON.parse(json);
 
     res.json({
@@ -231,7 +231,7 @@ router.post('/download', async (req, res) => {
 
     const url = `https://www.youtube.com/watch?v=${videoId}`;
     const output = await runYtDlp(
-      `${url} -f "bestaudio[ext=m4a]/bestaudio" --extractor-args "youtube:player_client=android" --extract-audio --audio-format ${format} --audio-quality 0 -o "${outputPath}" --no-playlist --no-warnings`
+      `${url} -f "bestaudio[ext=m4a]/bestaudio" --extractor-args "youtube:player_client=ios" --extract-audio --audio-format ${format} --audio-quality 0 -o "${outputPath}" --no-playlist --no-warnings --rm-cache-dir`
     );
 
     res.json({ success: true, outputPath, output });
