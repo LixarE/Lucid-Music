@@ -49,16 +49,19 @@ export function MediaContextMenu({ song, onAddToPlaylist, onRemoveFromPlaylist }
     }
   };
 
+  const [open, setOpen] = useState(false);
+
   return (
-    <DropdownMenu.Root>
-      <DropdownMenu.Trigger asChild>
-        <button
-          className="btn-icon w-9 h-9 opacity-0 group-hover:opacity-100 always-visible-touch transition-opacity bg-black/40 hover:bg-black/60 rounded-full flex items-center justify-center text-white outline-none"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <MoreHorizontal size={18} />
-        </button>
-      </DropdownMenu.Trigger>
+    <DropdownMenu.Root open={open} onOpenChange={setOpen}>
+      <button
+        className="btn-icon w-9 h-9 opacity-0 group-hover:opacity-100 always-visible-touch transition-opacity bg-black/40 hover:bg-black/60 rounded-full flex items-center justify-center text-white outline-none"
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen(true);
+        }}
+      >
+        <MoreHorizontal size={18} />
+      </button>
 
       <DropdownMenu.Portal>
         <DropdownMenu.Content
