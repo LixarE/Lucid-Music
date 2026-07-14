@@ -10,11 +10,18 @@
 :root {
   --player-height: 88px;
   --sidebar-width: 240px;
-  --nav-height: 64px;
+  --nav-height: 60px;
   --glass-bg: rgba(15, 15, 30, 0.85);
   --glass-border: rgba(255, 255, 255, 0.08);
   --brand: #3d5eff;
   --brand-glow: rgba(61, 94, 255, 0.4);
+}
+
+@media (max-width: 1023px) {
+  :root {
+    --player-height: 72px;
+    --nav-height: 60px;
+  }
 }
 
 html { scroll-behavior: smooth; }
@@ -26,6 +33,8 @@ body {
   color: #e2e8f0;
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
+  /* Remove tap highlight flash on mobile */
+  -webkit-tap-highlight-color: transparent;
 }
 
 /* ── Custom Scrollbar ─────────────────────────────────────── */
@@ -94,6 +103,23 @@ body {
 
   .btn-icon {
     @apply inline-flex items-center justify-center rounded-full transition-all duration-200 text-white/60 hover:text-white hover:bg-white/10;
+    /* Fat-finger friendly minimum */
+    min-width: 44px;
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+
+  /* Mobile icon button — used only in the mobile player */
+  .mobile-icon-btn {
+    @apply inline-flex items-center justify-center rounded-full text-white/60;
+    width: 44px;
+    height: 44px;
+    flex-shrink: 0;
+    touch-action: manipulation;
+    transition: transform 0.1s ease;
+  }
+  .mobile-icon-btn:active {
+    transform: scale(0.88);
   }
 
   .input-glass {
@@ -134,11 +160,13 @@ body {
 
   .nav-item {
     @apply flex flex-col items-center gap-1 p-2 text-white/40 transition-all duration-200 rounded-xl;
+    touch-action: manipulation;
+    min-height: 44px;
+    justify-content: center;
   }
   .nav-item.active {
     @apply text-brand-400;
   }
-  .nav-item:hover { @apply text-white/70; }
 
   .progress-bar {
     @apply relative h-1 rounded-full bg-white/10 cursor-pointer;
@@ -246,3 +274,50 @@ body::before {
   text-shadow: 0 0 20px rgba(61, 94, 255, 0.8);
 }
 .lyric-line:hover { @apply text-white/70; }
+
+/* ── Touch / Mobile Optimizations ────────────────────────── */
+/* Remove hover effects on touch-only devices (no mouse) */
+@media (hover: none) {
+  .glass-card:hover {
+    background: rgba(255, 255, 255, 0.04);
+    border-color: rgba(255, 255, 255, 0.08);
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    transform: none;
+  }
+  .song-row:hover {
+    background: transparent;
+    transform: none;
+    border-color: transparent;
+  }
+  .btn-primary:hover {
+    box-shadow: 0 4px 20px rgba(61, 94, 255, 0.3);
+    transform: none;
+  }
+}
+
+/* Eliminate 300ms tap delay globally */
+* {
+  touch-action: manipulation;
+}
+
+/* Safe area for devices with notch/home bar */
+.safe-area-insets {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Hide scrollbar utility */
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+/* Always show three-dots on touch screens (no hover available) */
+@media (hover: none) {
+  .always-visible-touch {
+    opacity: 1 !important;
+  }
+}

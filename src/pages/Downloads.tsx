@@ -194,7 +194,7 @@ export function DownloadsPage() {
                 <button
                   onClick={e => { e.stopPropagation(); handleDelete(song.id); }}
                   disabled={deletingId === song.id}
-                  className="btn-icon w-8 h-8 text-red-400/40 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-all"
+                  className="btn-icon w-8 h-8 text-red-400/60 md:text-red-400/40 hover:text-red-400 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-all"
                 >
                   {deletingId === song.id ? (
                     <div className="w-3.5 h-3.5 border border-red-400 border-t-transparent rounded-full animate-spin" />

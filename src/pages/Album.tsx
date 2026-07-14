@@ -47,20 +47,20 @@ export function AlbumPage() {
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="h-full overflow-y-auto pb-24">
       {/* Header */}
-      <div className="relative h-64 md:h-80 flex items-end p-6 bg-gradient-to-t from-surface-0 to-transparent">
+      <div className="relative min-h-[24rem] md:min-h-[20rem] flex flex-col justify-end p-6 bg-gradient-to-t from-surface-0 to-transparent pt-24">
         <div 
           className="absolute inset-0 z-[-1] opacity-20 bg-cover bg-center blur-2xl" 
-          style={{ backgroundImage: `url(${album.image || album.coverArt || '/placeholder-art.svg'})` }} 
+          style={{ backgroundImage: `url("${album.image || album.coverArt || '/placeholder-art.svg'}")` }} 
         />
         
         <button 
           onClick={() => navigate(-1)} 
-          className="absolute top-6 left-6 btn-icon bg-black/20 hover:bg-black/40 text-white w-10 h-10 rounded-full"
+          className="absolute top-6 left-6 btn-icon bg-black/20 hover:bg-black/40 text-white w-10 h-10 rounded-full z-10"
         >
           <ArrowLeft size={20} />
         </button>
 
-        <div className="flex flex-col md:flex-row gap-6 items-center md:items-end w-full pt-16 md:pt-0 text-center md:text-left">
+        <div className="flex flex-col md:flex-row gap-6 items-center md:items-end w-full text-center md:text-left z-10 relative">
           <img 
             src={album.image || album.coverArt || '/placeholder-art.svg'} 
             alt={album.title || album.name} 

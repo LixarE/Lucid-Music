@@ -3,11 +3,12 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Play, Pause, SkipBack, SkipForward, Volume2, VolumeX,
   Shuffle, Repeat, Repeat1, Heart, Download, ListMusic,
-  Mic2, ChevronDown, MoreHorizontal, Plus, CheckCircle2
+  Mic2, ChevronDown, Plus, CheckCircle2, X, Trash2
 } from 'lucide-react';
 import { usePlayerStore } from '@/store/playerStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { downloadJioSaavn, downloadYouTube, getDownloadStatus } from '@/api/downloads';
+import { getLyrics, type Lyrics } from '@/api/lyrics';
 import { clsx } from 'clsx';
 
 function formatTime(s: number) {
@@ -16,6 +17,128 @@ function formatTime(s: number) {
   const sec = Math.floor(s % 60);
   return `${m}:${sec.toString().padStart(2, '0')}`;
 }
+
+const MobileQueue = () => {
+  const { queue, queueIndex, shuffle, shuffledQueue, playAtIndex, removeFromQueue, clearQueue } = usePlayerStore();
+  const displayQueue = shuffle ? shuffledQueue : queue;
+  const activeItemRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    activeItemRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [queueIndex]);
+
+  if (displayQueue.length === 0) return null;
+
+  return (
+    <div className="px-6 pb-12 pt-4">
+      <div className="flex items-center justify-between mb-4">
+        <h3 className="font-bold text-white text-lg">Next in Queue</h3>
+        <button onClick={clearQueue} className="btn-icon text-white/40 hover:text-white" title="Clear queue">
+          <Trash2 size={18} />
+        </button>
+      </div>
+      <div className="space-y-2">
+        {displayQueue.map((song, idx) => (
+          <div
+            key={`${song.id}-${idx}`}
+            ref={idx === queueIndex ? activeItemRef : null}
+            className={clsx(
+              'flex items-center gap-3 p-3 rounded-xl cursor-pointer transition-colors',
+              idx === queueIndex ? 'bg-brand-500/20 border border-brand-500/30' : 'bg-white/5 hover:bg-white/10'
+            )}
+            onClick={() => playAtIndex(idx)}
+          >
+            <img src={song.albumArt || '/placeholder-art.svg'} alt={song.title} className="w-12 h-12 rounded-lg object-cover flex-shrink-0" />
+            <div className="flex-1 min-w-0">
+              <div className={clsx('text-sm font-medium truncate', idx === queueIndex ? 'text-brand-300' : 'text-white')}>{song.title}</div>
+              <div className="text-xs text-white/50 truncate">{song.artist}</div>
+            </div>
+            <button onClick={(e) => { e.stopPropagation(); removeFromQueue(idx); }} className="p-2 text-white/30 hover:text-red-400">
+              <X size={16} />
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+const MobileLyrics = ({ currentSong, currentTime }: { currentSong: any, currentTime: number }) => {
+  const [lyrics, setLyrics] = useState<Lyrics | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [activeLine, setActiveLine] = useState(-1);
+  const lineRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!currentSong) return;
+    setLyrics(null);
+    setLoading(true);
+    getLyrics(currentSong.title, currentSong.artist, currentSong.album, currentSong.duration)
+      .then(data => { setLyrics(data); setLoading(false); })
+      .catch(() => setLoading(false));
+  }, [currentSong.id]);
+
+  useEffect(() => {
+    if (!lyrics?.lines?.length) return;
+    const idx = lyrics.lines.reduce((best, line, i) => line.time <= currentTime ? i : best, -1);
+    if (idx !== activeLine) {
+      setActiveLine(idx);
+      const el = lineRefs.current[idx];
+      if (el && containerRef.current) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+  }, [currentTime, lyrics]);
+
+  return (
+    <div className="relative w-full h-full flex flex-col rounded-3xl overflow-hidden shadow-2xl bg-surface-0/50">
+      <div 
+        className="absolute inset-0 bg-cover bg-center opacity-70 blur-md scale-110" 
+        style={{ backgroundImage: `url("${currentSong.albumArt || '/placeholder-art.svg'}")` }} 
+      />
+      <div className="absolute inset-0 bg-black/40" />
+
+      {/* Loading / Empty States */}
+      {(loading || (!loading && (!lyrics || (!lyrics.lines.length && !lyrics.plainLyrics && !lyrics.instrumental))) || (!loading && lyrics?.instrumental)) && (
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center p-6 text-center">
+          {loading && <div className="text-white/90 text-sm font-medium drop-shadow-md">Loading lyrics...</div>}
+          {!loading && (!lyrics || (!lyrics.lines.length && !lyrics.plainLyrics && !lyrics.instrumental)) && <div className="text-white/90 text-sm font-medium drop-shadow-md">No lyrics found for this track.</div>}
+          {!loading && lyrics?.instrumental && <div className="text-white/90 text-sm font-medium drop-shadow-md">🎵 Instrumental</div>}
+        </div>
+      )}
+
+      {/* Lyrics Content */}
+      <div ref={containerRef} className="relative z-10 flex-1 overflow-y-auto p-6 space-y-4 no-scrollbar mask-image-y">
+        {!loading && lyrics && lyrics.lines.length > 0 && (
+          <div className="py-[50%] space-y-6">
+            {lyrics.lines.map((line, idx) => (
+              <div
+                key={idx}
+                ref={el => lineRefs.current[idx] = el}
+                onClick={() => usePlayerStore.getState().seek(line.time)}
+                className={clsx(
+                  'text-center transition-all duration-300 font-bold cursor-pointer',
+                  idx === activeLine ? 'text-white text-2xl scale-105 drop-shadow-lg' : 'text-white/60 text-lg blur-[0.5px]'
+                )}
+              >
+                {line.text}
+              </div>
+            ))}
+          </div>
+        )}
+        
+        {!loading && lyrics && !lyrics.lines.length && lyrics.plainLyrics && (
+          <div className="py-6 h-full flex items-center">
+            <pre className="text-white/80 text-base text-center whitespace-pre-wrap font-sans leading-relaxed font-semibold drop-shadow-md w-full">
+              {lyrics.plainLyrics}
+            </pre>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
 
 export function Player() {
   const {
@@ -29,7 +152,10 @@ export function Player() {
   const [isDownloading, setIsDownloading] = useState(false);
   const [isDownloaded, setIsDownloaded] = useState(false);
   const [showVolumeSlider, setShowVolumeSlider] = useState(false);
+  const [showFullPlayer, setShowFullPlayer] = useState(false);
+
   const progressRef = useRef<HTMLDivElement>(null);
+  const fullProgressRef = useRef<HTMLDivElement>(null);
   const volumeRef = useRef<HTMLDivElement>(null);
 
   const liked = currentSong ? isLiked(currentSong.id) : false;
@@ -38,14 +164,15 @@ export function Player() {
   const [dragProgressRatio, setDragProgressRatio] = useState(0);
   const [isDraggingVolume, setIsDraggingVolume] = useState(false);
 
-  const handlePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>, type: 'progress' | 'volume') => {
+  const handlePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>, type: 'progress' | 'volume' | 'fullprogress') => {
     e.currentTarget.setPointerCapture(e.pointerId);
-    const rect = (type === 'progress' ? progressRef : volumeRef).current?.getBoundingClientRect();
+    const ref = type === 'volume' ? volumeRef : type === 'fullprogress' ? fullProgressRef : progressRef;
+    const rect = ref.current?.getBoundingClientRect();
     if (!rect) return;
-    
+
     const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    
-    if (type === 'progress') {
+
+    if (type === 'progress' || type === 'fullprogress') {
       setIsDraggingProgress(true);
       setDragProgressRatio(ratio);
     } else {
@@ -54,26 +181,27 @@ export function Player() {
     }
   }, [setVolume]);
 
-  const handlePointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>, type: 'progress' | 'volume') => {
-    if (type === 'progress' && !isDraggingProgress) return;
+  const handlePointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>, type: 'progress' | 'volume' | 'fullprogress') => {
+    if ((type === 'progress' || type === 'fullprogress') && !isDraggingProgress) return;
     if (type === 'volume' && !isDraggingVolume) return;
-    
-    const rect = (type === 'progress' ? progressRef : volumeRef).current?.getBoundingClientRect();
+
+    const ref = type === 'volume' ? volumeRef : type === 'fullprogress' ? fullProgressRef : progressRef;
+    const rect = ref.current?.getBoundingClientRect();
     if (!rect) return;
-    
+
     const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    
-    if (type === 'progress') {
+
+    if (type === 'progress' || type === 'fullprogress') {
       setDragProgressRatio(ratio);
     } else {
       setVolume(ratio);
     }
   }, [isDraggingProgress, isDraggingVolume, setVolume]);
 
-  const handlePointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>, type: 'progress' | 'volume') => {
+  const handlePointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>, type: 'progress' | 'volume' | 'fullprogress') => {
     e.currentTarget.releasePointerCapture(e.pointerId);
-    
-    if (type === 'progress' && isDraggingProgress) {
+
+    if ((type === 'progress' || type === 'fullprogress') && isDraggingProgress) {
       setIsDraggingProgress(false);
       if (duration) seek(dragProgressRatio * duration);
     } else if (type === 'volume' && isDraggingVolume) {
@@ -102,6 +230,17 @@ export function Player() {
     }
   };
 
+  useEffect(() => {
+    if (showFullPlayer) {
+      document.body.style.overflow = 'hidden';
+    } else {
+      document.body.style.overflow = 'unset';
+    }
+    return () => {
+      document.body.style.overflow = 'unset';
+    };
+  }, [showFullPlayer]);
+
   if (!currentSong) {
     return (
       <div className="glass-player flex items-center justify-center h-[var(--player-height)] text-white/20 text-sm">
@@ -115,185 +254,551 @@ export function Player() {
   const displayTime = isDraggingProgress ? (dragProgressRatio * duration) : currentTime;
 
   return (
-    <motion.div
-      initial={{ y: 20, opacity: 0 }}
-      animate={{ y: 0, opacity: 1 }}
-      className="glass-player relative"
-    >
-      {/* Blurred background from album art */}
-      {currentSong.albumArt && (
-        <div
-          className="absolute inset-0 opacity-10 bg-cover bg-center"
-          style={{ backgroundImage: `url(${currentSong.albumArt})`, filter: 'blur(60px)' }}
-        />
-      )}
-
-      {/* Progress bar container (larger hit area) */}
-      <div
-        className="absolute -top-2 left-0 right-0 h-5 cursor-pointer group z-20 flex items-center"
-        onPointerDown={(e) => handlePointerDown(e, 'progress')}
-        onPointerMove={(e) => handlePointerMove(e, 'progress')}
-        onPointerUp={(e) => handlePointerUp(e, 'progress')}
+    <>
+      {/* ─────────────────────────────────────────────────────────── */}
+      {/* DESKTOP PLAYER — hidden on mobile, untouched               */}
+      {/* ─────────────────────────────────────────────────────────── */}
+      <motion.div
+        initial={{ y: 20, opacity: 0 }}
+        animate={{ y: 0, opacity: 1 }}
+        className="glass-player relative hidden lg:block"
       >
-        <div ref={progressRef} className="w-full bg-white/20 h-1 relative overflow-visible">
-          <div className="absolute top-0 left-0 bottom-0 bg-brand-400" style={{ width: `${displayProgress}%` }} />
-          {/* Thumb */}
+        {/* Blurred background from album art */}
+        {currentSong.albumArt && (
           <div
-            className={clsx(
-              "absolute top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-white shadow-glow-sm transition-opacity",
-              isDraggingProgress ? "opacity-100" : "opacity-0 group-hover:opacity-100"
-            )}
-            style={{ left: `calc(${displayProgress}% - 6px)` }}
+            className="absolute inset-0 opacity-10 bg-cover bg-center"
+            style={{ backgroundImage: `url(${currentSong.albumArt})`, filter: 'blur(60px)' }}
+          />
+        )}
+
+        {/* Progress bar container (larger hit area) */}
+        <div
+          className="absolute -top-2 left-0 right-0 h-5 cursor-pointer group z-20 flex items-center"
+          onPointerDown={(e) => handlePointerDown(e, 'progress')}
+          onPointerMove={(e) => handlePointerMove(e, 'progress')}
+          onPointerUp={(e) => handlePointerUp(e, 'progress')}
+        >
+          <div ref={progressRef} className="w-full bg-white/20 h-1 relative overflow-visible">
+            <div className="absolute top-0 left-0 bottom-0 bg-brand-400" style={{ width: `${displayProgress}%` }} />
+            {/* Thumb */}
+            <div
+              className={clsx(
+                "absolute top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-white shadow-glow-sm transition-opacity",
+                isDraggingProgress ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+              )}
+              style={{ left: `calc(${displayProgress}% - 6px)` }}
+            />
+          </div>
+        </div>
+
+        <div className="relative px-4 h-[var(--player-height)] flex items-center gap-4">
+          {/* Album Art + Info */}
+          <div className="flex items-center gap-3 flex-1 min-w-0">
+            <div className="relative flex-shrink-0">
+              <img
+                src={currentSong.albumArt || '/placeholder-art.svg'}
+                alt={currentSong.title}
+                className={clsx(
+                  'w-14 h-14 rounded-xl object-cover shadow-card',
+                  isPlaying ? 'art-spinning' : 'art-spinning paused'
+                )}
+                style={{ animationDuration: '20s' }}
+              />
+              {isLoading || isBuffering ? (
+                <div className="absolute inset-0 flex items-center justify-center rounded-xl bg-black/40">
+                  <div className="w-4 h-4 border-2 border-brand-400 border-t-transparent rounded-full animate-spin" />
+                </div>
+              ) : null}
+            </div>
+            <div className="min-w-0">
+              <div className="text-white font-semibold text-sm truncate">{currentSong.title}</div>
+              <div className="text-white/50 text-xs truncate">{currentSong.artist}</div>
+            </div>
+            <button
+              onClick={() => currentSong && toggleLike(currentSong)}
+              className={clsx('btn-icon w-8 h-8 flex-shrink-0', liked ? 'text-red-400' : 'text-white/40')}
+            >
+              <Heart size={16} fill={liked ? 'currentColor' : 'none'} />
+            </button>
+            <button
+              onClick={() => currentSong && setSongToAdd(currentSong)}
+              className="btn-icon w-8 h-8 flex-shrink-0 text-white/40 hover:text-white"
+            >
+              <Plus size={16} />
+            </button>
+          </div>
+
+          {/* Main Controls */}
+          <div className="flex items-center gap-3 flex-shrink-0">
+            <button
+              onClick={toggleShuffle}
+              className={clsx('btn-icon w-8 h-8', shuffle ? 'text-brand-400' : 'text-white/40')}
+              title="Shuffle"
+            >
+              <Shuffle size={16} />
+            </button>
+            <button onClick={playPrev} className="btn-icon w-9 h-9 text-white/70">
+              <SkipBack size={20} />
+            </button>
+            <button
+              onClick={togglePlay}
+              className="w-12 h-12 rounded-full flex items-center justify-center bg-white text-surface-0 hover:scale-105 active:scale-95 transition-all shadow-glow-sm"
+            >
+              {isPlaying ? <Pause size={22} /> : <Play size={22} className="translate-x-0.5" />}
+            </button>
+            <button onClick={playNext} className="btn-icon w-9 h-9 text-white/70">
+              <SkipForward size={20} />
+            </button>
+            <button
+              onClick={cycleRepeat}
+              className={clsx('btn-icon w-8 h-8', repeat !== 'off' ? 'text-brand-400' : 'text-white/40')}
+              title={`Repeat: ${repeat}`}
+            >
+              {repeat === 'one' ? <Repeat1 size={16} /> : <Repeat size={16} />}
+            </button>
+          </div>
+
+          {/* Right Controls */}
+          <div className="flex items-center gap-2 flex-1 justify-end min-w-0">
+            {/* Time */}
+            <span className="text-white/30 text-xs hidden lg:block">
+              {formatTime(displayTime)} / {formatTime(duration)}
+            </span>
+
+            {/* Volume */}
+            <div
+              className="relative hidden md:flex items-center gap-2"
+              onMouseEnter={() => setShowVolumeSlider(true)}
+              onMouseLeave={() => setShowVolumeSlider(false)}
+            >
+              <button onClick={toggleMute} className="btn-icon w-8 h-8 text-white/60">
+                {isMuted || volume === 0 ? <VolumeX size={16} /> : <Volume2 size={16} />}
+              </button>
+              <AnimatePresence>
+                {showVolumeSlider && (
+                  <motion.div
+                    initial={{ width: 0, opacity: 0 }}
+                    animate={{ width: 80, opacity: 1 }}
+                    exit={{ width: 0, opacity: 0 }}
+                    className="overflow-hidden"
+                  >
+                    <div
+                      className="h-6 flex items-center cursor-pointer group touch-none"
+                      onPointerDown={(e) => handlePointerDown(e, 'volume')}
+                      onPointerMove={(e) => handlePointerMove(e, 'volume')}
+                      onPointerUp={(e) => handlePointerUp(e, 'volume')}
+                    >
+                      <div ref={volumeRef} className="w-20 bg-white/20 h-1.5 rounded-full relative overflow-visible">
+                        <div className="absolute top-0 left-0 bottom-0 bg-brand-400 group-hover:bg-brand-300 transition-colors" style={{ width: `${(isMuted ? 0 : volume) * 100}%` }} />
+                        <div
+                          className={clsx(
+                            "absolute top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-white shadow-sm transition-opacity",
+                            isDraggingVolume ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                          )}
+                          style={{ left: `calc(${(isMuted ? 0 : volume) * 100}% - 5px)` }}
+                        />
+                      </div>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
+            {/* Download */}
+            <button
+              onClick={handleDownload}
+              disabled={isDownloading || isDownloaded}
+              className={clsx(
+                'btn-icon w-8 h-8',
+                isDownloaded ? 'text-green-400 cursor-default' : isDownloading ? 'text-brand-400 animate-pulse' : 'text-white/40'
+              )}
+              title={isDownloaded ? 'Downloaded' : 'Download'}
+            >
+              {isDownloaded ? <CheckCircle2 size={16} /> : <Download size={16} />}
+            </button>
+
+            {/* Lyrics */}
+            <button
+              onClick={toggleLyrics}
+              className={clsx('btn-icon w-8 h-8', showLyrics ? 'text-brand-400' : 'text-white/40')}
+              title="Lyrics"
+            >
+              <Mic2 size={16} />
+            </button>
+
+            {/* Queue */}
+            <button
+              onClick={toggleQueue}
+              className={clsx('btn-icon w-8 h-8', showQueue ? 'text-brand-400' : 'text-white/40')}
+              title="Queue"
+            >
+              <ListMusic size={16} />
+            </button>
+          </div>
+        </div>
+      </motion.div>
+
+      {/* ─────────────────────────────────────────────────────────── */}
+      {/* MOBILE MINI PLAYER — visible only on mobile               */}
+      {/* ─────────────────────────────────────────────────────────── */}
+      <motion.div
+        initial={{ y: 20, opacity: 0 }}
+        animate={{ y: 0, opacity: 1 }}
+        className="glass-player relative lg:hidden"
+        style={{ height: 'var(--player-height)' }}
+      >
+        {/* Ambient album art background */}
+        {currentSong.albumArt && (
+          <div
+            className="absolute inset-0 opacity-15 bg-cover bg-center"
+            style={{ backgroundImage: `url(${currentSong.albumArt})`, filter: 'blur(40px)' }}
+          />
+        )}
+
+        {/* Thin progress bar at top */}
+        <div className="absolute top-0 left-0 right-0 h-0.5 bg-white/10 z-10">
+          <div
+            className="h-full bg-gradient-to-r from-brand-400 to-purple-500 transition-all duration-300"
+            style={{ width: `${displayProgress}%` }}
           />
         </div>
-      </div>
 
-      <div className="relative px-4 h-[var(--player-height)] flex items-center gap-4">
-        {/* Album Art + Info */}
-        <div className="flex items-center gap-3 flex-1 min-w-0">
-          <div className="relative flex-shrink-0">
-            <img
-              src={currentSong.albumArt || '/placeholder-art.svg'}
-              alt={currentSong.title}
-              className={clsx(
-                'w-14 h-14 rounded-xl object-cover shadow-card',
-                isPlaying ? 'art-spinning' : 'art-spinning paused'
+        {/* Mini player content */}
+        <div className="relative z-10 flex items-center gap-3 px-4 h-full">
+          {/* LEFT: Album Art + Title — entire left area opens full player */}
+          <button
+            className="flex items-center gap-3 flex-1 min-w-0 text-left"
+            onClick={() => setShowFullPlayer(true)}
+            aria-label="Open full player"
+          >
+            <div className="relative flex-shrink-0">
+              <img
+                src={currentSong.albumArt || '/placeholder-art.svg'}
+                alt={currentSong.title}
+                className={clsx(
+                  'w-12 h-12 rounded-xl object-cover shadow-lg',
+                  isPlaying ? 'art-spinning' : 'art-spinning paused'
+                )}
+                style={{ animationDuration: '20s' }}
+              />
+              {(isLoading || isBuffering) && (
+                <div className="absolute inset-0 flex items-center justify-center rounded-xl bg-black/50">
+                  <div className="w-4 h-4 border-2 border-brand-400 border-t-transparent rounded-full animate-spin" />
+                </div>
               )}
-              style={{ animationDuration: '20s' }}
-            />
-            {isLoading || isBuffering ? (
-              <div className="absolute inset-0 flex items-center justify-center rounded-xl bg-black/40">
-                <div className="w-4 h-4 border-2 border-brand-400 border-t-transparent rounded-full animate-spin" />
-              </div>
-            ) : null}
-          </div>
-          <div className="min-w-0">
-            <div className="text-white font-semibold text-sm truncate">{currentSong.title}</div>
-            <div className="text-white/50 text-xs truncate">{currentSong.artist}</div>
-          </div>
-          <button
-            onClick={() => currentSong && toggleLike(currentSong)}
-            className={clsx('btn-icon w-8 h-8 flex-shrink-0', liked ? 'text-red-400' : 'text-white/40')}
-          >
-            <Heart size={16} fill={liked ? 'currentColor' : 'none'} />
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="text-white font-semibold text-sm truncate leading-tight">{currentSong.title}</div>
+              <div className="text-white/50 text-xs truncate">{currentSong.artist}</div>
+            </div>
           </button>
-          <button 
-            onClick={() => currentSong && setSongToAdd(currentSong)} 
-            className="btn-icon w-8 h-8 flex-shrink-0 text-white/40 hover:text-white"
-          >
-            <Plus size={16} />
-          </button>
-        </div>
 
-        {/* Main Controls */}
-        <div className="flex items-center gap-3 flex-shrink-0">
-          <button
-            onClick={toggleShuffle}
-            className={clsx('btn-icon w-8 h-8', shuffle ? 'text-brand-400' : 'text-white/40')}
-            title="Shuffle"
-          >
-            <Shuffle size={16} />
-          </button>
-          <button onClick={playPrev} className="btn-icon w-9 h-9 text-white/70">
-            <SkipBack size={20} />
-          </button>
-          <button
-            onClick={togglePlay}
-            className="w-12 h-12 rounded-full flex items-center justify-center bg-white text-surface-0 hover:scale-105 active:scale-95 transition-all shadow-glow-sm"
-          >
-            {isPlaying ? <Pause size={22} /> : <Play size={22} className="translate-x-0.5" />}
-          </button>
-          <button onClick={playNext} className="btn-icon w-9 h-9 text-white/70">
-            <SkipForward size={20} />
-          </button>
-          <button
-            onClick={cycleRepeat}
-            className={clsx('btn-icon w-8 h-8', repeat !== 'off' ? 'text-brand-400' : 'text-white/40')}
-            title={`Repeat: ${repeat}`}
-          >
-            {repeat === 'one' ? <Repeat1 size={16} /> : <Repeat size={16} />}
-          </button>
-        </div>
-
-        {/* Right Controls */}
-        <div className="flex items-center gap-2 flex-1 justify-end min-w-0">
-          {/* Time */}
-          <span className="text-white/30 text-xs hidden lg:block">
-            {formatTime(displayTime)} / {formatTime(duration)}
-          </span>
-
-          {/* Volume */}
-          <div
-            className="relative hidden md:flex items-center gap-2"
-            onMouseEnter={() => setShowVolumeSlider(true)}
-            onMouseLeave={() => setShowVolumeSlider(false)}
-          >
-            <button onClick={toggleMute} className="btn-icon w-8 h-8 text-white/60">
-              {isMuted || volume === 0 ? <VolumeX size={16} /> : <Volume2 size={16} />}
+          {/* RIGHT: Action buttons — these do NOT open full player */}
+          <div className="flex items-center gap-1 flex-shrink-0">
+            {/* Like */}
+            <button
+              onClick={() => currentSong && toggleLike(currentSong)}
+              className={clsx('mobile-icon-btn', liked ? 'text-red-400' : 'text-white/50')}
+              aria-label="Like"
+            >
+              <Heart size={18} fill={liked ? 'currentColor' : 'none'} />
             </button>
-            <AnimatePresence>
-              {showVolumeSlider && (
-                <motion.div
-                  initial={{ width: 0, opacity: 0 }}
-                  animate={{ width: 80, opacity: 1 }}
-                  exit={{ width: 0, opacity: 0 }}
-                  className="overflow-hidden"
-                >
-                  <div
-                    className="h-6 flex items-center cursor-pointer group touch-none"
-                    onPointerDown={(e) => handlePointerDown(e, 'volume')}
-                    onPointerMove={(e) => handlePointerMove(e, 'volume')}
-                    onPointerUp={(e) => handlePointerUp(e, 'volume')}
-                  >
-                    <div ref={volumeRef} className="w-20 bg-white/20 h-1.5 rounded-full relative overflow-visible">
-                      <div className="absolute top-0 left-0 bottom-0 bg-brand-400 group-hover:bg-brand-300 transition-colors" style={{ width: `${(isMuted ? 0 : volume) * 100}%` }} />
-                      {/* Thumb */}
-                      <div
-                        className={clsx(
-                          "absolute top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-white shadow-sm transition-opacity",
-                          isDraggingVolume ? "opacity-100" : "opacity-0 group-hover:opacity-100"
-                        )}
-                        style={{ left: `calc(${(isMuted ? 0 : volume) * 100}% - 5px)` }}
-                      />
-                    </div>
-                  </div>
-                </motion.div>
+
+            {/* Play/Pause */}
+            <button
+              onClick={togglePlay}
+              className="w-11 h-11 rounded-full flex items-center justify-center bg-white text-surface-0 active:scale-90 transition-transform shadow-glow-sm flex-shrink-0"
+              aria-label={isPlaying ? 'Pause' : 'Play'}
+            >
+              {isPlaying ? <Pause size={20} /> : <Play size={20} className="translate-x-0.5" />}
+            </button>
+
+            {/* Next */}
+            <button
+              onClick={playNext}
+              className="mobile-icon-btn text-white/70"
+              aria-label="Next"
+            >
+              <SkipForward size={20} />
+            </button>
+
+            {/* Download */}
+            <button
+              onClick={handleDownload}
+              disabled={isDownloading || isDownloaded}
+              className={clsx(
+                'mobile-icon-btn',
+                isDownloaded ? 'text-green-400' : isDownloading ? 'text-brand-400 animate-pulse' : 'text-white/50'
               )}
-            </AnimatePresence>
+              aria-label="Download"
+            >
+              {isDownloaded ? <CheckCircle2 size={18} /> : <Download size={18} />}
+            </button>
           </div>
-
-          {/* Download */}
-          <button
-            onClick={handleDownload}
-            disabled={isDownloading || isDownloaded}
-            className={clsx(
-              'btn-icon w-8 h-8',
-              isDownloaded ? 'text-green-400 cursor-default' : isDownloading ? 'text-brand-400 animate-pulse' : 'text-white/40'
-            )}
-            title={isDownloaded ? 'Downloaded' : 'Download'}
-          >
-            {isDownloaded ? <CheckCircle2 size={16} /> : <Download size={16} />}
-          </button>
-
-          {/* Lyrics */}
-          <button
-            onClick={toggleLyrics}
-            className={clsx('btn-icon w-8 h-8', showLyrics ? 'text-brand-400' : 'text-white/40')}
-            title="Lyrics"
-          >
-            <Mic2 size={16} />
-          </button>
-
-          {/* Queue */}
-          <button
-            onClick={toggleQueue}
-            className={clsx('btn-icon w-8 h-8', showQueue ? 'text-brand-400' : 'text-white/40')}
-            title="Queue"
-          >
-            <ListMusic size={16} />
-          </button>
         </div>
-      </div>
-    </motion.div>
+      </motion.div>
+
+      {/* ─────────────────────────────────────────────────────────── */}
+      {/* MOBILE FULL SCREEN PLAYER — slide-up sheet                */}
+      {/* ─────────────────────────────────────────────────────────── */}
+      <AnimatePresence>
+        {showFullPlayer && (
+          <motion.div
+            initial={{ y: '100%' }}
+            animate={{ y: 0 }}
+            exit={{ y: '100%' }}
+            transition={{ type: 'tween', ease: 'easeOut', duration: 0.3 }}
+            className="fixed inset-0 z-[200] lg:hidden overflow-y-auto overscroll-none bg-black"
+          >
+            {/* Ambient glow from album art - fixed to background */}
+            {currentSong.albumArt && (
+              <div
+                className="fixed inset-0 opacity-20 bg-cover bg-top pointer-events-none"
+                style={{ backgroundImage: `url(${currentSong.albumArt})`, filter: 'blur(80px)', transform: 'scale(1.1)' }}
+              />
+            )}
+
+            <div className="relative z-10 flex flex-col min-h-[100dvh] safe-area-insets pb-12">
+              {/* Header: drag handle + close */}
+              <div className="flex items-center justify-between px-6 pt-4 pb-2">
+                <button
+                  onClick={() => setShowFullPlayer(false)}
+                  className="w-10 h-10 flex items-center justify-center rounded-full bg-white/10 text-white active:bg-white/20 transition-colors"
+                  aria-label="Close player"
+                >
+                  <ChevronDown size={22} />
+                </button>
+                <div className="flex flex-col items-center">
+                  <div className="w-10 h-1 rounded-full bg-white/20 mb-1" />
+                  <span className="text-white/40 text-xs font-medium uppercase tracking-widest">Now Playing</span>
+                </div>
+                <button
+                  onClick={() => currentSong && setSongToAdd(currentSong)}
+                  className="w-10 h-10 flex items-center justify-center rounded-full bg-white/10 text-white active:bg-white/20 transition-colors"
+                  aria-label="Add to playlist"
+                >
+                  <Plus size={20} />
+                </button>
+              </div>
+
+              {/* Album Art / Lyrics */}
+              <div className="flex-1 flex flex-col items-center justify-center px-6 py-6 min-h-[50vh]">
+                <AnimatePresence mode="wait">
+                  {showLyrics ? (
+                    <motion.div
+                      key="lyrics"
+                      initial={{ opacity: 0, scale: 0.95 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.95 }}
+                      className="w-full max-w-xs aspect-square"
+                    >
+                      <MobileLyrics currentSong={currentSong} currentTime={currentTime} />
+                    </motion.div>
+                  ) : (
+                    <motion.div
+                      key="art"
+                      initial={{ opacity: 0, scale: 0.95 }}
+                      animate={{ opacity: 1, scale: isPlaying ? 1 : 0.90 }}
+                      exit={{ opacity: 0, scale: 0.95 }}
+                      transition={{ duration: 0.4, ease: 'easeOut' }}
+                      className="w-full max-w-xs aspect-square"
+                    >
+                      <img
+                        src={currentSong.albumArt || '/placeholder-art.svg'}
+                        alt={currentSong.title}
+                        className="w-full h-full rounded-3xl object-cover shadow-2xl"
+                        style={{
+                          boxShadow: '0 20px 80px rgba(0,0,0,0.8), 0 0 40px rgba(61,94,255,0.2)',
+                        }}
+                      />
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+
+              {/* Song Info + Like */}
+              <div className="px-8 pb-4">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="flex-1 min-w-0">
+                    <div className="text-white font-bold text-2xl truncate leading-tight">{currentSong.title}</div>
+                    <div className="text-white/50 text-base truncate mt-1">{currentSong.artist}</div>
+                  </div>
+                  <button
+                    onClick={() => currentSong && toggleLike(currentSong)}
+                    className={clsx(
+                      'w-12 h-12 flex items-center justify-center rounded-full flex-shrink-0 mt-1 active:scale-90 transition-transform',
+                      liked ? 'bg-red-500/20 text-red-400' : 'bg-white/10 text-white/50'
+                    )}
+                    aria-label="Like"
+                  >
+                    <Heart size={22} fill={liked ? 'currentColor' : 'none'} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Progress Bar */}
+              <div className="px-8 pb-2">
+                <div
+                  className="relative h-11 flex items-center cursor-pointer touch-none"
+                  onPointerDown={(e) => handlePointerDown(e, 'fullprogress')}
+                  onPointerMove={(e) => handlePointerMove(e, 'fullprogress')}
+                  onPointerUp={(e) => handlePointerUp(e, 'fullprogress')}
+                >
+                  <div ref={fullProgressRef} className="w-full h-1.5 bg-white/15 rounded-full relative">
+                    <div
+                      className="absolute inset-y-0 left-0 rounded-full"
+                      style={{
+                        width: `${displayProgress}%`,
+                        background: 'linear-gradient(90deg, #3d5eff, #7c3aed)',
+                      }}
+                    />
+                    {/* Thumb */}
+                    <div
+                      className="absolute top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-white shadow-lg"
+                      style={{ left: `calc(${displayProgress}% - 10px)` }}
+                    />
+                  </div>
+                </div>
+                {/* Time */}
+                <div className="flex justify-between mt-1">
+                  <span className="text-white/40 text-xs">{formatTime(displayTime)}</span>
+                  <span className="text-white/40 text-xs">{formatTime(duration)}</span>
+                </div>
+              </div>
+
+              {/* Main Controls */}
+              <div className="px-8 pb-4">
+                <div className="flex items-center justify-between">
+                  <button
+                    onClick={toggleShuffle}
+                    className={clsx(
+                      'w-12 h-12 flex items-center justify-center rounded-full active:scale-90 transition-transform',
+                      shuffle ? 'text-brand-400 bg-brand-500/10' : 'text-white/40'
+                    )}
+                    aria-label="Shuffle"
+                  >
+                    <Shuffle size={22} />
+                  </button>
+
+                  <button
+                    onClick={playPrev}
+                    className="w-14 h-14 flex items-center justify-center rounded-full text-white active:scale-90 transition-transform"
+                    aria-label="Previous"
+                  >
+                    <SkipBack size={28} />
+                  </button>
+
+                  <button
+                    onClick={togglePlay}
+                    className="w-18 h-18 rounded-full flex items-center justify-center bg-white text-surface-0 active:scale-90 transition-transform shadow-glow"
+                    style={{ width: 72, height: 72 }}
+                    aria-label={isPlaying ? 'Pause' : 'Play'}
+                  >
+                    {isLoading || isBuffering ? (
+                      <div className="w-6 h-6 border-2 border-surface-0 border-t-transparent rounded-full animate-spin" />
+                    ) : isPlaying ? (
+                      <Pause size={30} />
+                    ) : (
+                      <Play size={30} className="translate-x-0.5" />
+                    )}
+                  </button>
+
+                  <button
+                    onClick={playNext}
+                    className="w-14 h-14 flex items-center justify-center rounded-full text-white active:scale-90 transition-transform"
+                    aria-label="Next"
+                  >
+                    <SkipForward size={28} />
+                  </button>
+
+                  <button
+                    onClick={cycleRepeat}
+                    className={clsx(
+                      'w-12 h-12 flex items-center justify-center rounded-full active:scale-90 transition-transform',
+                      repeat !== 'off' ? 'text-brand-400 bg-brand-500/10' : 'text-white/40'
+                    )}
+                    aria-label={`Repeat: ${repeat}`}
+                  >
+                    {repeat === 'one' ? <Repeat1 size={22} /> : <Repeat size={22} />}
+                  </button>
+                </div>
+              </div>
+
+              {/* Secondary Controls */}
+              <div className="px-8 pb-8">
+                <div className="flex items-center justify-around bg-white/5 rounded-2xl border border-white/8 py-3">
+                  {/* Lyrics */}
+                  <button
+                    onClick={() => usePlayerStore.setState(s => ({ showLyrics: !s.showLyrics }))}
+                    className={clsx(
+                      'flex flex-col items-center gap-1 px-4 py-2 rounded-xl active:scale-90 transition-transform',
+                      showLyrics ? 'text-brand-400 bg-brand-500/10' : 'text-white/40 hover:bg-white/5'
+                    )}
+                    aria-label="Lyrics"
+                  >
+                    <Mic2 size={20} />
+                    <span className="text-[10px] font-medium">Lyrics</span>
+                  </button>
+
+                  {/* Queue */}
+                  <button
+                    onClick={() => usePlayerStore.setState(s => ({ showQueue: !s.showQueue }))}
+                    className={clsx(
+                      'flex flex-col items-center gap-1 px-4 py-2 rounded-xl active:scale-90 transition-transform',
+                      showQueue ? 'text-brand-400 bg-brand-500/10' : 'text-white/40 hover:bg-white/5'
+                    )}
+                    aria-label="Queue"
+                  >
+                    <ListMusic size={20} />
+                    <span className="text-[10px] font-medium">Queue</span>
+                  </button>
+
+                  {/* Download */}
+                  <button
+                    onClick={handleDownload}
+                    disabled={isDownloading || isDownloaded}
+                    className={clsx(
+                      'flex flex-col items-center gap-1 px-4 py-2 rounded-xl active:scale-90 transition-transform',
+                      isDownloaded ? 'text-green-400' : isDownloading ? 'text-brand-400' : 'text-white/40'
+                    )}
+                    aria-label="Download"
+                  >
+                    {isDownloaded ? <CheckCircle2 size={20} /> : <Download size={20} />}
+                    <span className="text-[10px] font-medium">{isDownloaded ? 'Saved' : isDownloading ? 'Saving…' : 'Download'}</span>
+                  </button>
+
+                  {/* Shuffle toggle (repeat of mini) */}
+                  <button
+                    onClick={toggleShuffle}
+                    className={clsx(
+                      'flex flex-col items-center gap-1 px-4 py-2 rounded-xl active:scale-90 transition-transform',
+                      shuffle ? 'text-brand-400' : 'text-white/40'
+                    )}
+                    aria-label="Shuffle"
+                  >
+                    <Shuffle size={20} />
+                    <span className="text-[10px] font-medium">Shuffle</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Queue List */}
+              <AnimatePresence>
+                {showQueue && (
+                  <motion.div
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: 'auto', opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    className="overflow-hidden"
+                  >
+                    <MobileQueue />
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
   );
 }

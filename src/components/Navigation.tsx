@@ -70,13 +70,22 @@ export function Sidebar() {
 // Mobile bottom nav
 export function BottomNav() {
   return (
-    <nav className="glass-nav lg:hidden fixed bottom-[var(--player-height)] left-0 right-0 flex items-center justify-around px-4 py-2 z-30">
+    <nav className="glass-nav lg:hidden fixed bottom-0 left-0 right-0 flex items-center justify-around px-2 z-30"
+         style={{ height: 'var(--nav-height)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
       {navItems.map(({ to, icon: Icon, label }) => (
-        <NavLink key={to} to={to} end={to === '/'}>
+        <NavLink key={to} to={to} end={to === '/'} className="flex-1">
           {({ isActive }) => (
-            <div className={clsx('nav-item', isActive ? 'active' : '')}>
-              <Icon size={22} strokeWidth={isActive ? 2.5 : 2} />
-              <span className="text-[10px] font-medium">{label}</span>
+            <div className={clsx(
+              'flex flex-col items-center justify-center gap-1 py-2 mx-1 rounded-2xl transition-colors',
+              isActive ? 'text-brand-400' : 'text-white/40'
+            )}>
+              <div className={clsx(
+                'flex items-center justify-center w-10 h-8 rounded-xl transition-all',
+                isActive ? 'bg-brand-500/15' : ''
+              )}>
+                <Icon size={21} strokeWidth={isActive ? 2.5 : 2} />
+              </div>
+              <span className={clsx('text-[10px] font-semibold', isActive ? 'text-brand-400' : 'text-white/40')}>{label}</span>
             </div>
           )}
         </NavLink>

@@ -7,6 +7,7 @@ import { getPlaylistSongs } from '@/api/library';
 import { useLibraryStore } from '@/store/libraryStore';
 import { SongCard, AlbumCard, ArtistCard, PlaylistCard } from '@/components/Cards';
 import { ImportPlaylistModal } from '@/components/ImportPlaylistModal';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { usePlayerStore } from '@/store/playerStore';
 import { clsx } from 'clsx';
 import type { Song } from '@/api/jiosaavn';
@@ -83,6 +84,7 @@ export function LibraryPage() {
   const [activeTab, setActiveTab] = useState('playlists');
   const [showCreate, setShowCreate] = useState(false);
   const [showImport, setShowImport] = useState(false);
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const playSong = usePlayerStore(s => s.playSong);
   const { likedSongs, playlists, followedArtists, savedAlbums, isLoaded, loadLibrary, removePlaylist, togglePlaylistPin } = useLibraryStore();
 
@@ -176,7 +178,7 @@ export function LibraryPage() {
                         {pl.pinned ? <PinOff size={14} /> : <Pin size={14} />}
                       </button>
                       <button
-                        onClick={(e) => { e.stopPropagation(); removePlaylist(pl.id); }}
+                        onClick={(e) => { e.stopPropagation(); setDeleteConfirmId(pl.id); }}
                         className="btn-icon w-8 h-8 rounded-full bg-black/60 text-red-400 hover:bg-red-500/20 hover:text-red-300 shadow-lg"
                       >
                         <Trash2 size={14} />
@@ -245,6 +247,18 @@ export function LibraryPage() {
         {showCreate && <CreatePlaylistModal onClose={() => setShowCreate(false)} onCreated={() => setShowCreate(false)} />}
       </AnimatePresence>
       <ImportPlaylistModal isOpen={showImport} onClose={() => setShowImport(false)} />
+
+      <ConfirmDialog
+        isOpen={!!deleteConfirmId}
+        title="Delete Playlist"
+        message={`Are you sure you want to delete "${playlists.find(p => p.id === deleteConfirmId)?.name ?? 'this playlist'}"? This cannot be undone.`}
+        confirmLabel="Delete"
+        onConfirm={() => {
+          if (deleteConfirmId) removePlaylist(deleteConfirmId);
+          setDeleteConfirmId(null);
+        }}
+        onCancel={() => setDeleteConfirmId(null)}
+      />
     </motion.div>
   );
 }

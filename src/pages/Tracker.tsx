@@ -3,6 +3,69 @@ import { useTrackerStore } from '@/store/trackerStore';
 import { motion } from 'framer-motion';
 import { Activity, Clock, Music, Users, BarChart3, TrendingUp, Video } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Cell } from 'recharts';
+import { useQuery } from '@tanstack/react-query';
+import { searchArtists } from '@/api/jiosaavn';
+import { searchYouTube } from '@/api/youtube';
+
+const ArtistLogo = ({ name, fallbackArt }: { name: string, fallbackArt?: string }) => {
+  const [errorCount, setErrorCount] = useState(0);
+  const { data } = useQuery({
+    queryKey: ['artist-search-logo', name],
+    queryFn: async () => {
+      try {
+        const res = await searchArtists(name);
+        const img = res.artists?.[0]?.image;
+        if (img && img.includes('default')) return null;
+        return img || null;
+      } catch {
+        return null;
+      }
+    },
+    staleTime: Infinity,
+  });
+
+  const sources = [data, fallbackArt, '/placeholder-art.svg'].filter(Boolean) as string[];
+  const src = sources[Math.min(errorCount, sources.length - 1)];
+
+  return (
+    <img 
+      src={src} 
+      alt={name} 
+      className="w-10 h-10 rounded-full object-cover flex-shrink-0 bg-white/5" 
+      loading="lazy"
+      onError={() => setErrorCount(c => c + 1)}
+    />
+  );
+};
+
+const ChannelLogo = ({ name, fallbackArt }: { name: string, fallbackArt?: string }) => {
+  const [errorCount, setErrorCount] = useState(0);
+  const { data } = useQuery({
+    queryKey: ['yt-channel-search-logo', name],
+    queryFn: async () => {
+      try {
+        const res = await searchYouTube(name);
+        return res.channels?.[0]?.thumbnail || null;
+      } catch {
+        return null;
+      }
+    },
+    staleTime: Infinity,
+  });
+
+  const sources = [data, fallbackArt, '/placeholder-art.svg'].filter(Boolean) as string[];
+  const src = sources[Math.min(errorCount, sources.length - 1)];
+
+  return (
+    <img 
+      src={src} 
+      alt={name} 
+      className="w-12 h-12 rounded-full object-cover flex-shrink-0 bg-white/5" 
+      loading="lazy"
+      onError={() => setErrorCount(c => c + 1)}
+    />
+  );
+};
 
 export function Tracker() {
   const { events, isLoading, loadEvents, syncFromFirebase } = useTrackerStore();
@@ -35,9 +98,9 @@ export function Tracker() {
 
     let totalSeconds = 0;
     let totalYtSeconds = 0;
-    const artistCount: Record<string, number> = {};
+    const artistData: Record<string, { duration: number, art?: string }> = {};
     const songCount: Record<string, { title: string, artist: string, duration: number, art?: string }> = {};
-    const ytChannelCount: Record<string, number> = {};
+    const ytChannelData: Record<string, { duration: number, art?: string }> = {};
     const dailyData: Record<string, number> = {};
 
     filtered.forEach(e => {
@@ -48,12 +111,16 @@ export function Tracker() {
 
       if (isYt) {
         totalYtSeconds += e.listenDuration;
-        ytChannelCount[e.artist] = (ytChannelCount[e.artist] || 0) + e.listenDuration;
+        if (!ytChannelData[e.artist]) ytChannelData[e.artist] = { duration: 0, art: e.albumArt };
+        else if (!ytChannelData[e.artist].art && e.albumArt) ytChannelData[e.artist].art = e.albumArt;
+        ytChannelData[e.artist].duration += e.listenDuration;
       } else {
         // Split "Artist A, Artist B" into individual artists so each gets separate credit
         const individualArtists = e.artist.split(',').map((a: string) => a.trim()).filter(Boolean);
         for (const artistName of individualArtists) {
-          artistCount[artistName] = (artistCount[artistName] || 0) + e.listenDuration;
+          if (!artistData[artistName]) artistData[artistName] = { duration: 0, art: e.albumArt };
+          else if (!artistData[artistName].art && e.albumArt) artistData[artistName].art = e.albumArt;
+          artistData[artistName].duration += e.listenDuration;
         }
         const songKey = `${e.title.toLowerCase().trim()}||${e.artist.toLowerCase().trim()}`;
         if (!songCount[songKey]) {
@@ -67,19 +134,19 @@ export function Tracker() {
       dailyData[date] = (dailyData[date] || 0) + e.listenDuration;
     });
 
-    const topArtists = Object.entries(artistCount)
-      .sort((a, b) => b[1] - a[1])
+    const topArtists = Object.entries(artistData)
+      .sort((a, b) => b[1].duration - a[1].duration)
       .slice(0, 10)
-      .map(([name, dur]) => ({ name, duration: dur }));
+      .map(([name, data]) => ({ name, duration: data.duration, art: data.art }));
 
     const topSongs = Object.values(songCount)
       .sort((a, b) => b.duration - a.duration)
       .slice(0, 10);
 
-    const topYtChannels = Object.entries(ytChannelCount)
-      .sort((a, b) => b[1] - a[1])
+    const topYtChannels = Object.entries(ytChannelData)
+      .sort((a, b) => b[1].duration - a[1].duration)
       .slice(0, 5)
-      .map(([name, dur]) => ({ name, duration: dur }));
+      .map(([name, data]) => ({ name, duration: data.duration, art: data.art }));
 
     const chartData = [];
     
@@ -134,96 +201,97 @@ export function Tracker() {
 
   return (
     <div className="h-full overflow-y-auto pb-32">
-      <div className="p-8 max-w-6xl mx-auto space-y-8">
+      <div className="p-4 md:p-8 max-w-6xl mx-auto space-y-5 md:space-y-8">
         
         {/* Header */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
+        <div className="flex flex-col gap-4">
           <div>
-            <h1 className="text-4xl font-bold text-white mb-2 flex items-center gap-3">
-              <Activity className="text-brand-400" size={32} />
+            <h1 className="text-2xl md:text-4xl font-bold text-white flex items-center gap-2 md:gap-3">
+              <Activity className="text-brand-400" size={24} />
               Listening Tracker
             </h1>
-            <p className="text-white/50">Analytics and insights about your music habits.</p>
+            <p className="text-white/50 text-sm mt-1">Analytics and insights about your music habits.</p>
           </div>
           
-          <div className="flex flex-col items-end gap-3">
-            <div className="flex gap-2 bg-white/5 p-1 rounded-lg">
+          {/* Time range filter — horizontal scroll on mobile */}
+          <div className="overflow-x-auto scrollbar-none -mx-4 px-4 md:mx-0 md:px-0">
+            <div className="flex gap-2 bg-white/5 p-1 rounded-xl w-max md:w-auto">
               {(['today', '7d', '30d', 'all', 'custom'] as const).map(tr => (
                 <button
                   key={tr}
                   onClick={() => setTimeRange(tr)}
-                  className={`px-4 py-1.5 rounded-md text-sm font-medium transition-colors ${
-                    timeRange === tr ? 'bg-brand-500 text-white' : 'text-white/50 hover:text-white'
+                  className={`px-3 md:px-4 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition-colors ${
+                    timeRange === tr ? 'bg-brand-500 text-white' : 'text-white/50'
                   }`}
                 >
                   {tr === 'today' ? 'Today' : tr === '7d' ? 'Last 7 Days' : tr === '30d' ? 'Last 30 Days' : tr === 'custom' ? 'Custom' : 'All Time'}
                 </button>
               ))}
             </div>
-            
-            {timeRange === 'custom' && (
-              <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="flex gap-3">
-                <input 
-                  type="date" 
-                  value={customRange.start} 
-                  onChange={e => setCustomRange(s => ({ ...s, start: e.target.value }))}
-                  className="bg-white/5 border border-white/10 rounded-md px-3 py-1.5 text-sm text-white focus:outline-none focus:border-brand-500"
-                />
-                <span className="text-white/30 self-center">to</span>
-                <input 
-                  type="date" 
-                  value={customRange.end} 
-                  onChange={e => setCustomRange(s => ({ ...s, end: e.target.value }))}
-                  className="bg-white/5 border border-white/10 rounded-md px-3 py-1.5 text-sm text-white focus:outline-none focus:border-brand-500"
-                />
-              </motion.div>
-            )}
           </div>
+          
+          {timeRange === 'custom' && (
+            <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="flex gap-3 flex-wrap">
+              <input 
+                type="date" 
+                value={customRange.start} 
+                onChange={e => setCustomRange(s => ({ ...s, start: e.target.value }))}
+                className="flex-1 min-w-0 bg-white/5 border border-white/10 rounded-xl px-3 py-3 text-sm text-white focus:outline-none focus:border-brand-500"
+              />
+              <span className="text-white/30 self-center">to</span>
+              <input 
+                type="date" 
+                value={customRange.end} 
+                onChange={e => setCustomRange(s => ({ ...s, end: e.target.value }))}
+                className="flex-1 min-w-0 bg-white/5 border border-white/10 rounded-xl px-3 py-3 text-sm text-white focus:outline-none focus:border-brand-500"
+              />
+            </motion.div>
+          )}
         </div>
 
-        {/* Overview Stats */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <div className="glass-card p-6 page-section">
-            <div className="flex items-center gap-3 text-white/50 mb-4">
-              <Clock size={20} />
-              <h3 className="font-medium">Total Listening Time</h3>
+        {/* Overview Stats — horizontal scroll on mobile */}
+        <div className="overflow-x-auto scrollbar-none -mx-4 px-4 md:mx-0 md:px-0">
+          <div className="flex gap-3 md:grid md:grid-cols-3 md:gap-6 w-max md:w-auto">
+            <div className="glass-card p-4 md:p-6 page-section w-40 md:w-auto flex-shrink-0">
+              <div className="flex items-center gap-2 text-white/50 mb-2 md:mb-4">
+                <Clock size={16} />
+                <h3 className="font-medium text-xs md:text-sm">Listening Time</h3>
+              </div>
+              <div className="text-2xl md:text-4xl font-bold text-white">{formatTime(stats.totalSeconds)}</div>
             </div>
-            <div className="text-4xl font-bold text-white">{formatTime(stats.totalSeconds)}</div>
-          </div>
-          
-          <div className="glass-card p-6 page-section">
-            <div className="flex items-center gap-3 text-white/50 mb-4">
-              <Music size={20} />
-              <h3 className="font-medium">Unique Songs</h3>
+            
+            <div className="glass-card p-4 md:p-6 page-section w-40 md:w-auto flex-shrink-0">
+              <div className="flex items-center gap-2 text-white/50 mb-2 md:mb-4">
+                <Music size={16} />
+                <h3 className="font-medium text-xs md:text-sm">Unique Songs</h3>
+              </div>
+              <div className="text-2xl md:text-4xl font-bold text-white">{stats.uniqueSongs}</div>
             </div>
-            <div className="text-4xl font-bold text-white">
-              {stats.uniqueSongs}
-            </div>
-          </div>
-          
-          <div className="glass-card p-6 page-section">
-            <div className="flex items-center gap-3 text-white/50 mb-4">
-              <Users size={20} />
-              <h3 className="font-medium">Unique Artists</h3>
-            </div>
-            <div className="text-4xl font-bold text-white">
-              {new Set(events.map(e => e.artist)).size}
+            
+            <div className="glass-card p-4 md:p-6 page-section w-40 md:w-auto flex-shrink-0">
+              <div className="flex items-center gap-2 text-white/50 mb-2 md:mb-4">
+                <Users size={16} />
+                <h3 className="font-medium text-xs md:text-sm">Unique Artists</h3>
+              </div>
+              <div className="text-2xl md:text-4xl font-bold text-white">
+                {new Set(events.map(e => e.artist)).size}
+              </div>
             </div>
           </div>
         </div>
 
         {/* Chart */}
-        <div className="glass-card p-6 page-section">
-          <div className="flex items-center gap-3 text-white mb-6">
-            <BarChart3 className="text-brand-400" size={24} />
-            <h2 className="text-xl font-bold">Listening History (Minutes)</h2>
+        <div className="glass-card p-4 md:p-6 page-section">
+          <div className="flex items-center gap-3 text-white mb-4 md:mb-6">
+            <BarChart3 className="text-brand-400" size={20} />
+            <h2 className="text-base md:text-xl font-bold">Listening History (Minutes)</h2>
           </div>
-          <div className="h-72 w-full">
+          <div className="h-44 md:h-72 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={stats.chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#ffffff10" vertical={false} />
-                <XAxis dataKey="date" stroke="#ffffff50" tick={{ fill: '#ffffff50', fontSize: 12 }} axisLine={false} tickLine={false} />
-                <YAxis stroke="#ffffff50" tick={{ fill: '#ffffff50', fontSize: 12 }} axisLine={false} tickLine={false} />
+                <XAxis dataKey="date" stroke="#ffffff50" tick={{ fill: '#ffffff50', fontSize: 10 }} axisLine={false} tickLine={false} />
+                <YAxis stroke="#ffffff50" tick={{ fill: '#ffffff50', fontSize: 10 }} axisLine={false} tickLine={false} />
                 <Tooltip
                   cursor={{ fill: '#ffffff10' }}
                   contentStyle={{ backgroundColor: '#111128', border: '1px solid #ffffff20', borderRadius: '8px', color: '#fff' }}
@@ -246,23 +314,24 @@ export function Tracker() {
         </div>
 
         {/* Top 10 Lists */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 md:gap-6">
           {/* Top Artists */}
-          <div className="glass-card p-6 page-section">
-            <div className="flex items-center gap-3 text-white mb-6">
-              <TrendingUp className="text-brand-400" size={24} />
-              <h2 className="text-xl font-bold">Top 10 Artists</h2>
+          <div className="glass-card p-4 md:p-6 page-section">
+            <div className="flex items-center gap-3 text-white mb-4 md:mb-6">
+              <TrendingUp className="text-brand-400" size={20} />
+              <h2 className="text-base md:text-xl font-bold">Top 10 Artists</h2>
             </div>
-            <div className="space-y-4">
+            <div className="space-y-2 md:space-y-4">
               {stats.topArtists.length === 0 ? (
                 <div className="text-white/40 text-center py-4">No data yet</div>
               ) : (
                 stats.topArtists.map((artist, idx) => (
-                  <div key={artist.name} className="flex items-center gap-4 p-3 rounded-lg hover:bg-white/5 transition-colors">
-                    <div className="text-2xl font-black text-white/20 w-8 text-center">{idx + 1}</div>
+                  <div key={artist.name} className="flex items-center gap-3 p-2.5 rounded-xl active:bg-white/5 transition-colors">
+                    <div className="text-lg font-black text-white/20 w-7 text-center flex-shrink-0">{idx + 1}</div>
+                    <ArtistLogo name={artist.name} fallbackArt={artist.art} />
                     <div className="flex-1 truncate">
-                      <div className="text-white font-medium truncate">{artist.name}</div>
-                      <div className="text-white/40 text-sm">{formatTime(artist.duration)}</div>
+                      <div className="text-white font-medium text-sm truncate">{artist.name}</div>
+                      <div className="text-white/40 text-xs">{formatTime(artist.duration)}</div>
                     </div>
                   </div>
                 ))
@@ -271,22 +340,22 @@ export function Tracker() {
           </div>
 
           {/* Top Songs */}
-          <div className="glass-card p-6 page-section">
-            <div className="flex items-center gap-3 text-white mb-6">
-              <Music className="text-brand-400" size={24} />
-              <h2 className="text-xl font-bold">Top 10 Songs</h2>
+          <div className="glass-card p-4 md:p-6 page-section">
+            <div className="flex items-center gap-3 text-white mb-4 md:mb-6">
+              <Music className="text-brand-400" size={20} />
+              <h2 className="text-base md:text-xl font-bold">Top 10 Songs</h2>
             </div>
-            <div className="space-y-4">
+            <div className="space-y-2 md:space-y-4">
               {stats.topSongs.length === 0 ? (
                 <div className="text-white/40 text-center py-4">No data yet</div>
               ) : (
                 stats.topSongs.map((song, idx) => (
-                  <div key={`${song.title}-${song.artist}`} className="flex items-center gap-4 p-3 rounded-lg hover:bg-white/5 transition-colors">
-                    <div className="text-2xl font-black text-white/20 w-8 text-center">{idx + 1}</div>
-                    <img src={song.art || '/placeholder-art.svg'} alt="" className="w-12 h-12 rounded-md object-cover" />
+                  <div key={`${song.title}-${song.artist}`} className="flex items-center gap-3 p-2.5 rounded-xl active:bg-white/5 transition-colors">
+                    <div className="text-lg font-black text-white/20 w-7 text-center flex-shrink-0">{idx + 1}</div>
+                    <img src={song.art || '/placeholder-art.svg'} alt="" className="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
                     <div className="flex-1 truncate">
-                      <div className="text-white font-medium truncate">{song.title}</div>
-                      <div className="text-white/40 text-sm truncate">{song.artist} • {formatTime(song.duration)}</div>
+                      <div className="text-white font-medium text-sm truncate">{song.title}</div>
+                      <div className="text-white/40 text-xs truncate">{song.artist} · {formatTime(song.duration)}</div>
                     </div>
                   </div>
                 ))
@@ -310,6 +379,7 @@ export function Tracker() {
                 stats.topYtChannels.map((channel, idx) => (
                   <div key={channel.name} className="flex items-center gap-4 p-3 rounded-lg hover:bg-white/5 transition-colors">
                     <div className="text-2xl font-black text-white/20 w-8 text-center">{idx + 1}</div>
+                    <ChannelLogo name={channel.name} fallbackArt={channel.art} />
                     <div className="flex-1 truncate">
                       <div className="text-white font-medium truncate">{channel.name}</div>
                       <div className="text-white/40 text-sm">{formatTime(channel.duration)}</div>

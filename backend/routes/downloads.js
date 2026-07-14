@@ -23,7 +23,12 @@ router.get('/', (req, res) => {
 // Get download status
 router.get('/status/:id', (req, res) => {
   const download = db.data.downloads.find(d => d.id === req.params.id);
-  res.json({ downloaded: !!download && (!download.file_path || fs.existsSync(download.file_path)), download: download || null });
+  let exists = false;
+  if (download && download.file_path) {
+    const dynamicPath = path.join(DOWNLOADS_DIR, path.basename(download.file_path));
+    exists = fs.existsSync(dynamicPath);
+  }
+  res.json({ downloaded: exists, download: download || null });
 });
 
 // Storage stats
@@ -145,13 +150,16 @@ router.get('/stream/:id', (req, res) => {
   try {
     const download = db.data.downloads.find(d => d.id === req.params.id);
     if (!download) return res.status(404).json({ error: 'Not found' });
-    if (!download.file_path || !fs.existsSync(download.file_path)) {
+    
+    const dynamicPath = download.file_path ? path.join(DOWNLOADS_DIR, path.basename(download.file_path)) : null;
+
+    if (!dynamicPath || !fs.existsSync(dynamicPath)) {
       db.data.downloads = db.data.downloads.filter(d => d.id !== req.params.id);
       db.save();
       return res.status(404).json({ error: 'File not found on disk' });
     }
 
-    const stat = fs.statSync(download.file_path);
+    const stat = fs.statSync(dynamicPath);
     const fileSize = stat.size;
     const range = req.headers.range;
 
@@ -165,10 +173,10 @@ router.get('/stream/:id', (req, res) => {
         'Content-Length': end - start + 1,
         'Content-Type': 'audio/mp4',
       });
-      fs.createReadStream(download.file_path, { start, end }).pipe(res);
+      fs.createReadStream(dynamicPath, { start, end }).pipe(res);
     } else {
       res.writeHead(200, { 'Content-Length': fileSize, 'Content-Type': 'audio/mp4', 'Accept-Ranges': 'bytes' });
-      fs.createReadStream(download.file_path).pipe(res);
+      fs.createReadStream(dynamicPath).pipe(res);
     }
 
     download.play_count = (download.play_count || 0) + 1;

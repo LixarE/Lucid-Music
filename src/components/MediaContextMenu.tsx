@@ -53,7 +53,7 @@ export function MediaContextMenu({ song, onAddToPlaylist, onRemoveFromPlaylist }
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
         <button
-          className="btn-icon w-8 h-8 opacity-0 group-hover:opacity-100 transition-opacity bg-black/40 hover:bg-black/60 rounded-full flex items-center justify-center text-white outline-none"
+          className="btn-icon w-9 h-9 opacity-0 group-hover:opacity-100 always-visible-touch transition-opacity bg-black/40 hover:bg-black/60 rounded-full flex items-center justify-center text-white outline-none"
           onClick={(e) => e.stopPropagation()}
         >
           <MoreHorizontal size={18} />
@@ -64,13 +64,13 @@ export function MediaContextMenu({ song, onAddToPlaylist, onRemoveFromPlaylist }
         <DropdownMenu.Content
           sideOffset={5}
           align="end"
-          className="z-50 min-w-[220px] bg-[#1a1b26] border border-white/10 rounded-xl shadow-2xl p-1 animate-in fade-in zoom-in-95 data-[side=bottom]:slide-in-from-top-2"
+          className="z-[200] w-[260px] bg-[#1a1b26] border border-white/10 rounded-xl shadow-2xl p-1 animate-in fade-in zoom-in-95 data-[side=bottom]:slide-in-from-top-2"
           onClick={(e) => e.stopPropagation()}
         >
           {/* Header */}
-          <DropdownMenu.Label className="px-3 py-2 border-b border-white/5 mb-1 cursor-default">
-            <div className="text-sm font-semibold text-white truncate">{song.title}</div>
-            <div className="text-xs text-white/50 truncate">{song.artist}</div>
+          <DropdownMenu.Label className="px-3 py-2 border-b border-white/5 mb-1 cursor-default max-w-full overflow-hidden">
+            <div className="text-sm font-semibold text-white truncate w-full">{song.title}</div>
+            <div className="text-xs text-white/50 truncate w-full">{song.artist}</div>
           </DropdownMenu.Label>
 
           {/* Options */}

@@ -54,13 +54,13 @@ export function HomePage() {
   });
 
   const { data: recentlyPlayed } = useQuery({
-    queryKey: ['recent'],
-    queryFn: () => getRecentlyPlayed(10),
+    queryKey: ['recent', 12],
+    queryFn: () => getRecentlyPlayed(12),
     staleTime: 60 * 1000,
   });
 
   const { data: recentlyPlayedAlbums } = useQuery({
-    queryKey: ['recent-albums'],
+    queryKey: ['recent-albums', 5],
     queryFn: () => getRecentlyPlayedAlbums(5),
     staleTime: 60 * 1000,
   });
@@ -105,10 +105,10 @@ export function HomePage() {
               variants={container}
               initial="hidden"
               animate="show"
-              className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-4"
+              className="flex flex-row overflow-x-auto snap-x snap-mandatory no-scrollbar sm:grid sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-4 pb-4 -mx-6 px-6 sm:mx-0 sm:px-0 sm:pb-0"
             >
               {charts.slice(0, 6).map((chart: any, i: number) => (
-                <motion.div key={chart.id || i} variants={item}>
+                <motion.div key={chart.id || i} variants={item} className="min-w-[85vw] sm:min-w-0 snap-center">
                   <PlaylistCard
                     playlist={{
                       ...chart,
@@ -118,7 +118,7 @@ export function HomePage() {
                   />
                 </motion.div>
               ))}
-              {trendingLoading && homeLoading && Array.from({ length: 6 }).map((_, i) => <SkeletonCard key={i} />)}
+              {trendingLoading && homeLoading && Array.from({ length: 6 }).map((_, i) => <div key={i} className="min-w-[85vw] sm:min-w-0 snap-center"><SkeletonCard /></div>)}
             </motion.div>
           </section>
         )}
@@ -127,9 +127,11 @@ export function HomePage() {
         {recentlyPlayed && recentlyPlayed.length > 0 && (
           <section className="mb-10 page-section">
             <SectionHeader icon={Clock} title="Recently Played" subtitle="Pick up where you left off" />
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="grid grid-rows-3 grid-flow-col auto-cols-[85vw] overflow-x-auto snap-x snap-mandatory no-scrollbar pb-4 -mx-6 px-6 gap-2 sm:mx-0 sm:px-0 sm:pb-0 sm:grid-rows-none sm:grid-flow-row sm:auto-cols-auto sm:grid-cols-2">
               {recentlyPlayed.map((song: Song) => (
-                <SongCard key={song.id} song={song} queue={recentlyPlayed} compact />
+                <div key={song.id} className="snap-center">
+                  <SongCard song={song} queue={recentlyPlayed} compact />
+                </div>
               ))}
             </div>
           </section>
@@ -139,9 +141,14 @@ export function HomePage() {
         {recentlyPlayedAlbums && recentlyPlayedAlbums.length > 0 && (
           <section className="mb-10 page-section">
             <SectionHeader icon={Clock} title="Recently Played Albums" subtitle="Albums you recently listened to" />
-            <motion.div variants={container} initial="hidden" animate="show" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-5 gap-4">
+            <motion.div 
+              variants={container} 
+              initial="hidden" 
+              animate="show" 
+              className="flex flex-row overflow-x-auto snap-x snap-mandatory no-scrollbar sm:grid sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-5 gap-4 pb-4 -mx-6 px-6 sm:mx-0 sm:px-0 sm:pb-0"
+            >
               {recentlyPlayedAlbums.map((album: any, i: number) => (
-                <motion.div key={album.id || i} variants={item}>
+                <motion.div key={album.id || i} variants={item} className="min-w-[85vw] sm:min-w-0 snap-center">
                   <AlbumCard album={album} />
                 </motion.div>
               ))}

@@ -8,6 +8,7 @@ import { usePlayerStore } from '@/store/playerStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { motion } from 'framer-motion';
 import { RenamePlaylistModal } from '@/components/RenamePlaylistModal';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { useDownloadQueue } from '@/hooks/useDownloadQueue';
 import { queryClient } from '@/lib/queryClient';
 
@@ -17,6 +18,7 @@ export function LocalPlaylistPage() {
   const playSong = usePlayerStore(s => s.playSong);
   const { removePlaylist, removeSongFromPlaylist, loadLibrary } = useLibraryStore();
   const [isRenameModalOpen, setIsRenameModalOpen] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const { isDownloading, isComplete, startDownload } = useDownloadQueue();
 
   const { data, isLoading } = useQuery({
@@ -38,6 +40,10 @@ export function LocalPlaylistPage() {
     if (!id) return;
     await removePlaylist(id);
     navigate('/library');
+  };
+
+  const handleDeleteClick = () => {
+    setShowDeleteConfirm(true);
   };
 
   const handleRemoveSong = async (songId: string) => {
@@ -76,6 +82,7 @@ export function LocalPlaylistPage() {
     : [];
 
   return (
+    <>
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -157,7 +164,7 @@ export function LocalPlaylistPage() {
                    <Download size={20} />}
                 </button>
                 <button
-                  onClick={handleDelete}
+                  onClick={handleDeleteClick}
                   className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-red-500/20 text-white/70 hover:text-red-400 transition-colors"
                   title="Delete Playlist"
                 >
@@ -192,5 +199,15 @@ export function LocalPlaylistPage() {
         </div>
       </div>
     </motion.div>
+
+    <ConfirmDialog
+      isOpen={showDeleteConfirm}
+      title="Delete Playlist"
+      message={`Are you sure you want to delete "${playlist.name}"? This cannot be undone.`}
+      confirmLabel="Delete"
+      onConfirm={handleDelete}
+      onCancel={() => setShowDeleteConfirm(false)}
+    />
+    </>
   );
 }

@@ -86,7 +86,10 @@ function AppContent() {
       </div>
 
       {/* Mobile layout */}
-      <div className="lg:hidden relative z-10 flex flex-col" style={{ height: '100dvh', paddingBottom: 'calc(var(--player-height) + var(--nav-height))' }}>
+      <div
+        className="lg:hidden relative z-10 flex flex-col"
+        style={{ height: '100dvh', paddingBottom: 'calc(var(--player-height) + var(--nav-height) + env(safe-area-inset-bottom, 0px))' }}
+      >
         <main className="flex-1 overflow-hidden">
           <Routes>
             <Route path="/" element={<HomePage />} />
@@ -104,15 +107,17 @@ function AppContent() {
         </main>
       </div>
 
-      {/* Fixed bottom: Player + Mobile Nav */}
-      <div className="lg:hidden fixed bottom-0 left-0 right-0 z-50">
+      {/* Fixed bottom: Player sits ABOVE the bottom nav */}
+      <div className="lg:hidden fixed left-0 right-0 z-40" style={{ bottom: 'var(--nav-height)' }}>
         <Player />
-        <BottomNav />
       </div>
+      <BottomNav />
 
       {/* Sliding panels */}
-      <LyricsPanel />
-      <QueuePanel />
+      <div className="hidden lg:block">
+        <LyricsPanel />
+        <QueuePanel />
+      </div>
     </div>
   );
 }

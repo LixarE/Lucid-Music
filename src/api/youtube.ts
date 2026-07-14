@@ -4,7 +4,7 @@ const api = axios.create({ baseURL: import.meta.env.VITE_API_URL || '/api' });
 
 export const searchYouTube = async (q: string): Promise<{ videos: any[], channels: any[], playlists: any[] }> => {
   const { data } = await api.get('/youtube/search', { params: { q } });
-  return data.results || { videos: [], channels: [], playlists: [] };
+  return data.videos ? data : { videos: [], channels: [], playlists: [] };
 };
 
 export const getYouTubeChannel = async (channelId: string) => {
