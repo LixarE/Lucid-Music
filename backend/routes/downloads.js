@@ -1,5 +1,5 @@
 const express = require('express');
-const { db, DOWNLOADS_DIR } = require('../database');
+const { db, getDownloadsDir } = require('../database');
 const path = require('path');
 const fs = require('fs');
 const fetch = require('node-fetch');
@@ -25,7 +25,7 @@ router.get('/status/:id', (req, res) => {
   const download = db.data.downloads.find(d => d.id === req.params.id);
   let exists = false;
   if (download && download.file_path) {
-    const dynamicPath = path.join(DOWNLOADS_DIR, path.basename(download.file_path));
+    const dynamicPath = path.join(getDownloadsDir(), path.basename(download.file_path));
     exists = fs.existsSync(dynamicPath);
   }
   res.json({ downloaded: exists, download: download || null });
@@ -50,7 +50,7 @@ router.post('/jiosaavn', async (req, res) => {
     }
 
     const filename = `${sanitizeFilename(title)}_${sanitizeFilename(artist)}_${id}.m4a`;
-    const outputPath = path.join(DOWNLOADS_DIR, filename);
+    const outputPath = path.join(getDownloadsDir(), filename);
 
     res.json({ success: true, message: 'Download started', id });
 
@@ -100,8 +100,8 @@ router.post('/youtube', (req, res) => {
 
     const safeTitle = sanitizeFilename(title || 'Unknown');
     const safeArtist = sanitizeFilename(artist || 'Unknown');
-    const outputTemplate = path.join(DOWNLOADS_DIR, `${safeTitle}_${safeArtist}_${id}.%(ext)s`);
-    const finalPath = path.join(DOWNLOADS_DIR, `${safeTitle}_${safeArtist}_${id}.m4a`);
+    const outputTemplate = path.join(getDownloadsDir(), `${safeTitle}_${safeArtist}_${id}.%(ext)s`);
+    const finalPath = path.join(getDownloadsDir(), `${safeTitle}_${safeArtist}_${id}.m4a`);
 
     res.json({ success: true, message: 'Download started', id });
 
@@ -151,7 +151,7 @@ router.get('/stream/:id', (req, res) => {
     const download = db.data.downloads.find(d => d.id === req.params.id);
     if (!download) return res.status(404).json({ error: 'Not found' });
     
-    const dynamicPath = download.file_path ? path.join(DOWNLOADS_DIR, path.basename(download.file_path)) : null;
+    const dynamicPath = download.file_path ? path.join(getDownloadsDir(), path.basename(download.file_path)) : null;
 
     if (!dynamicPath || !fs.existsSync(dynamicPath)) {
       db.data.downloads = db.data.downloads.filter(d => d.id !== req.params.id);

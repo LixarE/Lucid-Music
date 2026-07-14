@@ -40,10 +40,15 @@ app.use('/api/lyrics', require('./routes/lyrics'));
 app.use('/api/library', require('./routes/library'));
 app.use('/api/downloads', require('./routes/downloads'));
 app.use('/api/spotify', require('./routes/spotify'));
+app.use('/api/settings', require('./routes/settings'));
 
-// Serve downloaded files statically
-const { DOWNLOADS_DIR } = require('./database');
-app.use('/files', express.static(DOWNLOADS_DIR));
+// Serve downloaded files dynamically
+const { getDownloadsDir } = require('./database');
+const path = require('path');
+app.get('/files/:filename', (req, res) => {
+  const file = path.join(getDownloadsDir(), req.params.filename);
+  res.sendFile(file);
+});
 
 // Health check
 app.get('/api/health', (req, res) => {

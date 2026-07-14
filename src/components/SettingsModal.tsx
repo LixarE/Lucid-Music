@@ -11,6 +11,7 @@ import {
 } from 'firebase/auth';
 import type { User as FirebaseUser } from 'firebase/auth';
 import clsx from 'clsx';
+import { getBackendSettings, updateBackendSettings } from '@/api/settings';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -33,12 +34,42 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
     setStreamingQuality, setDownloadQuality, setAutoplay
   } = useSettingsStore();
 
+  const [downloadLocation, setDownloadLocation] = useState('');
+  const [savingLocation, setSavingLocation] = useState(false);
+  const [locationError, setLocationError] = useState('');
+  const [locationSuccess, setLocationSuccess] = useState('');
+
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
     });
     return () => unsubscribe();
   }, []);
+
+  useEffect(() => {
+    if (activeTab === 'player') {
+      getBackendSettings().then(s => {
+        if (s.downloadLocation) setDownloadLocation(s.downloadLocation);
+      }).catch(console.error);
+    }
+  }, [activeTab]);
+
+  const handleSaveLocation = async () => {
+    if (!downloadLocation.trim()) return;
+    setSavingLocation(true);
+    setLocationError('');
+    setLocationSuccess('');
+    try {
+      const res = await updateBackendSettings({ downloadLocation });
+      if (res.settings.downloadLocation) setDownloadLocation(res.settings.downloadLocation);
+      setLocationSuccess('Saved successfully!');
+      setTimeout(() => setLocationSuccess(''), 3000);
+    } catch (err: any) {
+      setLocationError(err.message);
+    } finally {
+      setSavingLocation(false);
+    }
+  };
 
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -204,6 +235,32 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                   </button>
                 ))}
               </div>
+            </div>
+
+            <div className="h-px bg-white/10" />
+
+            {/* Download Location */}
+            <div>
+              <label className="block text-sm font-semibold text-white mb-2">Download Location</label>
+              <div className="text-white/40 text-xs mb-3">Absolute path on your device (e.g. C:\Music)</div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={downloadLocation}
+                  onChange={(e) => setDownloadLocation(e.target.value)}
+                  placeholder="Leave empty for default"
+                  className="flex-1 bg-black/40 border border-white/10 rounded-xl px-4 py-2 text-white text-sm focus:outline-none focus:border-brand-500 transition-colors"
+                />
+                <button
+                  onClick={handleSaveLocation}
+                  disabled={savingLocation}
+                  className="bg-brand-500 hover:bg-brand-400 text-white px-4 py-2 rounded-xl text-sm font-semibold transition-colors disabled:opacity-50"
+                >
+                  {savingLocation ? '...' : 'Save'}
+                </button>
+              </div>
+              {locationError && <div className="text-red-400 text-xs mt-2">{locationError}</div>}
+              {locationSuccess && <div className="text-green-400 text-xs mt-2">{locationSuccess}</div>}
             </div>
 
             <div className="h-px bg-white/10" />

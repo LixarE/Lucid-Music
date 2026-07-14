@@ -2,12 +2,12 @@ const path = require('path');
 const fs = require('fs');
 
 const DATA_DIR = path.join(__dirname, 'data');
-const DOWNLOADS_DIR = path.join(DATA_DIR, 'downloads');
+const DEFAULT_DOWNLOADS_DIR = path.join(DATA_DIR, 'downloads');
 const DB_FILE = path.join(DATA_DIR, 'luids.json');
 
 // Ensure directories exist
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-if (!fs.existsSync(DOWNLOADS_DIR)) fs.mkdirSync(DOWNLOADS_DIR, { recursive: true });
+if (!fs.existsSync(DEFAULT_DOWNLOADS_DIR)) fs.mkdirSync(DEFAULT_DOWNLOADS_DIR, { recursive: true });
 
 // Default DB structure
 const DEFAULT_DB = {
@@ -62,4 +62,17 @@ class JsonDB {
 
 const db = new JsonDB(DB_FILE);
 
-module.exports = { db, DOWNLOADS_DIR, DATA_DIR };
+const getDownloadsDir = () => {
+  const custom = db.data.settings?.downloadLocation;
+  if (custom) {
+    try {
+      if (!fs.existsSync(custom)) fs.mkdirSync(custom, { recursive: true });
+      return custom;
+    } catch (e) {
+      console.error('Custom download dir invalid:', e.message);
+    }
+  }
+  return DEFAULT_DOWNLOADS_DIR;
+};
+
+module.exports = { db, getDownloadsDir, DATA_DIR };
