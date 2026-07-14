@@ -173,10 +173,12 @@ export function AudioEngine() {
     }
 
     try {
-      if (Capacitor.isNativePlatform()) {
-        MediaSession.setPlaybackState({ playbackState: isPlaying ? 'playing' : 'paused' });
-      } else if ('mediaSession' in navigator) {
-        navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+      if (currentSong) {
+        if (Capacitor.isNativePlatform()) {
+          MediaSession.setPlaybackState({ playbackState: isPlaying ? 'playing' : 'paused' });
+        } else if ('mediaSession' in navigator) {
+          navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+        }
       }
     } catch (e) {
       console.error('MediaSession state error', e);
