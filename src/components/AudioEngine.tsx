@@ -176,8 +176,18 @@ export function AudioEngine() {
       if (currentSong) {
         if (Capacitor.isNativePlatform()) {
           MediaSession.setPlaybackState({ playbackState: isPlaying ? 'playing' : 'paused' });
+          MediaSession.setPositionState({
+            duration: audio.duration || 0,
+            playbackRate: audio.playbackRate || 1,
+            position: audio.currentTime || 0
+          });
         } else if ('mediaSession' in navigator) {
           navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+          navigator.mediaSession.setPositionState?.({
+            duration: audio.duration || 0,
+            playbackRate: audio.playbackRate || 1,
+            position: audio.currentTime || 0
+          });
         }
       }
     } catch (e) {
@@ -198,12 +208,35 @@ export function AudioEngine() {
     if (!audio || !resolvedUrl) return;
     if (Math.abs(audio.currentTime - currentTime) > 1.5) {
       audio.currentTime = currentTime;
+      
+      try {
+        if (Capacitor.isNativePlatform()) {
+          MediaSession.setPositionState({
+            duration: audio.duration || 0,
+            playbackRate: audio.playbackRate || 1,
+            position: audio.currentTime || 0
+          });
+        } else if ('mediaSession' in navigator) {
+          navigator.mediaSession.setPositionState?.({
+            duration: audio.duration || 0,
+            playbackRate: audio.playbackRate || 1,
+            position: audio.currentTime || 0
+          });
+        }
+      } catch(e) {}
     }
   }, [currentTime]);
 
   // MediaSession API
   useEffect(() => {
     if (!currentSong) return;
+
+    const handleSeek = (details: any) => {
+      const time = details.seekTime || details.seekOffset;
+      if (time !== undefined && time !== null) {
+        setCurrentTime(time);
+      }
+    };
 
     try {
       if (Capacitor.isNativePlatform()) {
@@ -218,6 +251,7 @@ export function AudioEngine() {
         MediaSession.setActionHandler({ action: 'pause' }, () => setIsPlaying(false));
         MediaSession.setActionHandler({ action: 'nexttrack' }, playNext);
         MediaSession.setActionHandler({ action: 'previoustrack' }, () => usePlayerStore.getState().playPrev());
+        MediaSession.setActionHandler({ action: 'seekto' }, handleSeek);
       } else if ('mediaSession' in navigator) {
         navigator.mediaSession.metadata = new MediaMetadata({
           title: currentSong.title,
@@ -229,6 +263,7 @@ export function AudioEngine() {
         navigator.mediaSession.setActionHandler('pause', () => setIsPlaying(false));
         navigator.mediaSession.setActionHandler('nexttrack', playNext);
         navigator.mediaSession.setActionHandler('previoustrack', () => usePlayerStore.getState().playPrev());
+        navigator.mediaSession.setActionHandler('seekto', handleSeek);
       }
     } catch (e) {
       console.error('MediaSession metadata error', e);
@@ -245,6 +280,22 @@ export function AudioEngine() {
     if (audio) {
       setDuration(audio.duration);
       setIsLoading(false);
+      
+      try {
+        if (Capacitor.isNativePlatform()) {
+          MediaSession.setPositionState({
+            duration: audio.duration || 0,
+            playbackRate: audio.playbackRate || 1,
+            position: audio.currentTime || 0
+          });
+        } else if ('mediaSession' in navigator) {
+          navigator.mediaSession.setPositionState?.({
+            duration: audio.duration || 0,
+            playbackRate: audio.playbackRate || 1,
+            position: audio.currentTime || 0
+          });
+        }
+      } catch(e) {}
     }
   }, []);
 
