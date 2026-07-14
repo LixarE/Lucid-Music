@@ -121,7 +121,7 @@ export function LibraryPage() {
         </div>
 
         {/* Tabs */}
-        <div className="flex gap-2 mb-6 overflow-x-auto pb-1">
+        <div className="flex gap-2 mb-6 overflow-x-auto no-scrollbar pb-1">
           {TABS.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
@@ -167,21 +167,21 @@ export function LibraryPage() {
                       </div>
                     )}
                     
-                    <div className="absolute top-2 right-2 flex flex-col gap-2 opacity-0 group-hover:opacity-100 transition-opacity z-10">
+                    <div className="absolute top-2 right-2 flex flex-col gap-2 opacity-100 z-10">
                       <button
                         onClick={(e) => { e.stopPropagation(); togglePlaylistPin(pl.id); }}
                         className={clsx(
-                          "btn-icon w-8 h-8 rounded-full shadow-lg",
+                          "btn-icon w-6 h-6 rounded-full shadow-lg",
                           pl.pinned ? "bg-brand-500 text-white" : "bg-black/60 text-white/70 hover:bg-black/80 hover:text-white"
                         )}
                       >
-                        {pl.pinned ? <PinOff size={14} /> : <Pin size={14} />}
+                        {pl.pinned ? <PinOff size={10} /> : <Pin size={10} />}
                       </button>
                       <button
                         onClick={(e) => { e.stopPropagation(); setDeleteConfirmId(pl.id); }}
-                        className="btn-icon w-8 h-8 rounded-full bg-black/60 text-red-400 hover:bg-red-500/20 hover:text-red-300 shadow-lg"
+                        className="btn-icon w-6 h-6 rounded-full bg-black/60 text-red-400 hover:bg-red-500/20 hover:text-red-300 shadow-lg"
                       >
-                        <Trash2 size={14} />
+                        <Trash2 size={10} />
                       </button>
                     </div>
                   </div>
