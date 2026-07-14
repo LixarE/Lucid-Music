@@ -72,7 +72,7 @@ export function LyricsPanel() {
           </div>
 
           {/* Content */}
-          <div ref={containerRef} className="flex-1 overflow-y-auto p-6 space-y-1">
+          <div ref={containerRef} className="flex-1 overflow-y-auto p-6 space-y-1 no-scrollbar">
             {loading && (
               <div className="flex flex-col items-center justify-center h-full gap-4">
                 <div className="w-8 h-8 border-2 border-brand-400 border-t-transparent rounded-full animate-spin" />

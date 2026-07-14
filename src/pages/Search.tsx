@@ -53,7 +53,7 @@ export function SearchPage() {
   };
 
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="h-full overflow-y-auto">
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="h-full overflow-y-auto no-scrollbar">
       <div className="p-6 pb-8 max-w-5xl mx-auto">
         {/* Search Bar */}
         <div className="mb-6">
@@ -78,7 +78,7 @@ export function SearchPage() {
         </div>
 
         {/* Filter chips */}
-        <div className="flex gap-2 flex-wrap mb-6 overflow-x-auto pb-2">
+        <div className="flex gap-2 flex-wrap mb-6 overflow-x-auto pb-2 no-scrollbar">
           {FILTERS.map(({ id, label, icon: Icon }) => (
             <motion.button
               key={id}

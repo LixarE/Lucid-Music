@@ -109,7 +109,7 @@ const MobileLyrics = ({ currentSong, currentTime }: { currentSong: any, currentT
       )}
 
       {/* Lyrics Content */}
-      <div ref={containerRef} className="relative z-10 flex-1 overflow-y-auto p-6 space-y-4 no-scrollbar mask-image-y">
+      <div ref={containerRef} className="relative z-10 flex-1 overflow-y-auto p-6 space-y-4 no-scrollbar no-scrollbar mask-image-y">
         {!loading && lyrics && lyrics.lines.length > 0 && (
           <div className="py-[50%] space-y-6">
             {lyrics.lines.map((line, idx) => (
@@ -548,7 +548,7 @@ export function Player() {
             animate={{ y: 0 }}
             exit={{ y: '100%' }}
             transition={{ type: 'tween', ease: 'easeOut', duration: 0.3 }}
-            className="fixed inset-0 z-[200] lg:hidden overflow-y-auto overscroll-none bg-black"
+            className="fixed inset-0 z-[200] lg:hidden overflow-y-auto overscroll-none bg-black no-scrollbar"
           >
             {/* Ambient glow from album art - fixed to background */}
             {currentSong.albumArt && (

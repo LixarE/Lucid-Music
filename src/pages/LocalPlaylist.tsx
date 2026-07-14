@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { getPlaylistSongs } from '@/api/library';
 import { SongCard, SkeletonCard } from '@/components/Cards';
-import { ArrowLeft, Play, Clock, Share2, Trash2, Download, Check, Edit2 } from 'lucide-react';
+import { ArrowLeft, Play, Clock, Share2, Trash2, Download, Check, Edit2, Pin, PinOff } from 'lucide-react';
 import { usePlayerStore } from '@/store/playerStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { motion } from 'framer-motion';
@@ -16,7 +16,7 @@ export function LocalPlaylistPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const playSong = usePlayerStore(s => s.playSong);
-  const { removePlaylist, removeSongFromPlaylist, loadLibrary } = useLibraryStore();
+  const { removePlaylist, removeSongFromPlaylist, loadLibrary, togglePlaylistPin } = useLibraryStore();
   const [isRenameModalOpen, setIsRenameModalOpen] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const { isDownloading, isComplete, startDownload } = useDownloadQueue();
@@ -86,7 +86,7 @@ export function LocalPlaylistPage() {
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      className="h-full overflow-y-auto"
+      className="h-full overflow-y-auto no-scrollbar"
     >
       <RenamePlaylistModal
         isOpen={isRenameModalOpen}
@@ -152,6 +152,13 @@ export function LocalPlaylistPage() {
                   title="Edit Playlist"
                 >
                   <Edit2 size={20} />
+                </button>
+                <button
+                  onClick={() => playlist?.id && togglePlaylistPin(playlist.id)}
+                  className={`w-10 h-10 flex items-center justify-center rounded-full hover:bg-white/10 transition-colors ${playlist?.pinned ? 'text-brand-400' : 'text-white/70 hover:text-white'}`}
+                  title={playlist?.pinned ? "Unpin Playlist" : "Pin Playlist"}
+                >
+                  {playlist?.pinned ? <PinOff size={20} /> : <Pin size={20} />}
                 </button>
                 <button
                   onClick={() => songs && startDownload(songs)}

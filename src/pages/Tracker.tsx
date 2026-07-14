@@ -200,7 +200,7 @@ export function Tracker() {
   }
 
   return (
-    <div className="h-full overflow-y-auto pb-32">
+    <div className="h-full overflow-y-auto pb-32 no-scrollbar">
       <div className="p-4 md:p-8 max-w-6xl mx-auto space-y-5 md:space-y-8">
         
         {/* Header */}
@@ -214,7 +214,7 @@ export function Tracker() {
           </div>
           
           {/* Time range filter — horizontal scroll on mobile */}
-          <div className="overflow-x-auto scrollbar-none -mx-4 px-4 md:mx-0 md:px-0">
+          <div className="overflow-x-auto no-scrollbar -mx-4 px-4 md:mx-0 md:px-0">
             <div className="flex gap-2 bg-white/5 p-1 rounded-xl w-max md:w-auto">
               {(['today', '7d', '30d', 'all', 'custom'] as const).map(tr => (
                 <button
@@ -250,7 +250,7 @@ export function Tracker() {
         </div>
 
         {/* Overview Stats — horizontal scroll on mobile */}
-        <div className="overflow-x-auto scrollbar-none -mx-4 px-4 md:mx-0 md:px-0">
+        <div className="overflow-x-auto no-scrollbar -mx-4 px-4 md:mx-0 md:px-0">
           <div className="flex gap-3 md:grid md:grid-cols-3 md:gap-6 w-max md:w-auto">
             <div className="glass-card p-4 md:p-6 page-section w-40 md:w-auto flex-shrink-0">
               <div className="flex items-center gap-2 text-white/50 mb-2 md:mb-4">

@@ -45,7 +45,7 @@ export function AlbumPage() {
   if (!album) return null;
 
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="h-full overflow-y-auto pb-24">
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="h-full overflow-y-auto pb-24 no-scrollbar">
       {/* Header */}
       <div className="relative min-h-[24rem] md:min-h-[20rem] flex flex-col justify-end p-6 bg-gradient-to-t from-surface-0 to-transparent pt-24">
         <div 

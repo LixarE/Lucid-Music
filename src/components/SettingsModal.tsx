@@ -294,7 +294,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
             </div>
 
             {/* Content */}
-            <div className="flex-1 p-6 overflow-y-auto">
+            <div className="flex-1 p-6 overflow-y-auto no-scrollbar">
               {tabContent}
             </div>
           </div>
@@ -329,7 +329,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
           </div>
 
           {/* Mobile Tab Bar — horizontal pills */}
-          <div className="flex gap-2 px-5 pb-4 flex-shrink-0 overflow-x-auto scrollbar-none">
+          <div className="flex gap-2 px-5 pb-4 flex-shrink-0 overflow-x-auto no-scrollbar">
             {tabs.map(({ id, icon: Icon, label }) => (
               <button
                 key={id}
@@ -348,7 +348,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
           </div>
 
           {/* Mobile Content */}
-          <div className="flex-1 overflow-y-auto px-5 pb-10 min-h-0">
+          <div className="flex-1 overflow-y-auto px-5 pb-10 min-h-0 no-scrollbar">
             {tabContent}
           </div>
         </motion.div>

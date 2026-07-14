@@ -72,7 +72,7 @@ export function HomePage() {
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      className="h-full overflow-y-auto"
+      className="h-full overflow-y-auto no-scrollbar"
     >
       <div className="p-6 pb-8 max-w-7xl mx-auto">
         {/* Header */}

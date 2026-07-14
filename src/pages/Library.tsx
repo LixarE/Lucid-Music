@@ -99,7 +99,7 @@ export function LibraryPage() {
   const handleLikedPlay = (song: Song) => playSong(song, likedSongs);
 
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="h-full overflow-y-auto">
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="h-full overflow-y-auto no-scrollbar">
       <div className="p-6 pb-8 max-w-5xl mx-auto">
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
@@ -167,23 +167,7 @@ export function LibraryPage() {
                       </div>
                     )}
                     
-                    <div className="absolute top-2 right-2 flex flex-col gap-2 opacity-100 z-10">
-                      <button
-                        onClick={(e) => { e.stopPropagation(); togglePlaylistPin(pl.id); }}
-                        className={clsx(
-                          "btn-icon w-6 h-6 rounded-full shadow-lg",
-                          pl.pinned ? "bg-brand-500 text-white" : "bg-black/60 text-white/70 hover:bg-black/80 hover:text-white"
-                        )}
-                      >
-                        {pl.pinned ? <PinOff size={10} /> : <Pin size={10} />}
-                      </button>
-                      <button
-                        onClick={(e) => { e.stopPropagation(); setDeleteConfirmId(pl.id); }}
-                        className="btn-icon w-6 h-6 rounded-full bg-black/60 text-red-400 hover:bg-red-500/20 hover:text-red-300 shadow-lg"
-                      >
-                        <Trash2 size={10} />
-                      </button>
-                    </div>
+
                   </div>
                 ))}
               </div>

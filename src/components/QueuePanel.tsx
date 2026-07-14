@@ -55,7 +55,7 @@ export function QueuePanel() {
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-3">
+          <div className="flex-1 overflow-y-auto p-3 no-scrollbar">
             {displayQueue.length === 0 ? (
               <div className="flex flex-col items-center justify-center h-full text-white/25 gap-3">
                 <ListMusic size={36} />

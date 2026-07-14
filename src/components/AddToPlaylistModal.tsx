@@ -74,7 +74,7 @@ export function AddToPlaylistModal() {
                 <span>New Playlist</span>
               </button>
 
-              <div className="space-y-2 max-h-60 overflow-y-auto pr-2">
+              <div className="space-y-2 max-h-60 overflow-y-auto pr-2 no-scrollbar">
                 {playlists.length === 0 ? (
                   <p className="text-center text-white/40 text-sm py-4">No playlists yet</p>
                 ) : (
