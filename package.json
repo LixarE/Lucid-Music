@@ -2,13 +2,37 @@
   "name": "lucid",
   "private": true,
   "version": "1.5.0",
+  "description": "Lucid Desktop Application",
+  "author": "Lixar",
   "type": "module",
+  "main": "electron/main.js",
   "scripts": {
     "dev": "vite",
     "backend": "node backend/index.js",
     "start": "npx concurrently \"npm run dev\" \"npm run backend\"",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build-win": "npm run build && electron-builder --win"
+  },
+  "build": {
+    "appId": "com.lucid.desktop",
+    "productName": "Lucid",
+    "directories": {
+      "output": "dist_electron"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "backend/**/*",
+      "public/**/*"
+    ],
+    "asarUnpack": [
+      "backend/**/*"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "public/icon.png"
+    }
   },
   "dependencies": {
     "@capacitor/android": "8.4.1",
@@ -35,12 +59,15 @@
   "devDependencies": {
     "@capacitor/assets": "^3.0.5",
     "@capacitor/cli": "^8.4.1",
+    "@tauri-apps/cli": "^2.11.4",
     "@types/node": "^24.13.2",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.3",
     "autoprefixer": "^10.4.21",
     "concurrently": "^9.1.2",
+    "electron": "^43.1.0",
+    "electron-builder": "^26.15.3",
     "oxlint": "^1.71.0",
     "postcss": "^8.5.6",
     "tailwindcss": "^3.4.17",
