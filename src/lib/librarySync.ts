@@ -89,15 +89,30 @@ export const syncLibraryFromFirebase = async () => {
   }
 };
 
+// Helper to ensure we don't save local download metadata to Firestore
+const stripDownloadInfo = (data: any) => {
+  if (!data) return data;
+  const { file_path, file_size, quality, format, downloaded_at, play_count, last_played, streamLocalUrl, ...rest } = data;
+  
+  // If there's a nested song object (like in playlist songs), strip it too
+  if (rest.song) {
+    const { file_path: _fp, file_size: _fs, quality: _q, format: _f, downloaded_at: _da, play_count: _pc, last_played: _lp, streamLocalUrl: _slu, ...cleanSong } = rest.song;
+    rest.song = cleanSong;
+  }
+  
+  return rest;
+};
+
 export const pushItemToFirebase = async (collectionName: string, id: string, data: any) => {
   const user = auth.currentUser;
   if (!user || !db) return;
   try {
     const docRef = doc(db, `users/${user.uid}/${collectionName}`, id);
     
-    // Remove undefined values to prevent Firestore errors
+    // Remove undefined values and strip download info
+    const strippedData = stripDownloadInfo(data);
     const cleanData = Object.fromEntries(
-      Object.entries(data).filter(([_, v]) => v !== undefined)
+      Object.entries(strippedData).filter(([_, v]) => v !== undefined)
     );
     
     await setDoc(docRef, cleanData, { merge: true });
@@ -123,8 +138,9 @@ export const pushPlaylistSongToFirebase = async (playlistId: string, songId: str
   try {
     const docRef = doc(db, `users/${user.uid}/playlists/${playlistId}/songs`, songId);
     
+    const strippedData = stripDownloadInfo(data);
     const cleanData = Object.fromEntries(
-      Object.entries(data).filter(([_, v]) => v !== undefined)
+      Object.entries(strippedData).filter(([_, v]) => v !== undefined)
     );
     
     await setDoc(docRef, cleanData, { merge: true });
