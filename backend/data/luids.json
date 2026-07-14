@@ -127,22 +127,6 @@
       "downloaded_at": 1783847112,
       "play_count": 5,
       "last_played": 1783859438
-    },
-    {
-      "id": "pW-kkdqr",
-      "source": "jiosaavn",
-      "title": "Blinding Lights",
-      "artist": "The Weeknd",
-      "album": "Blinding Lights",
-      "albumArt": "https://c.saavncdn.com/820/Blinding-Lights-English-2020-20200912094411-500x500.jpg",
-      "duration": 204,
-      "file_path": "E:\\Code2\\Androiid\\Luids\\backend\\data\\downloads\\Blinding Lights_The Weeknd_pW-kkdqr.m4a",
-      "file_size": 8066175,
-      "quality": "320kbps",
-      "format": "m4a",
-      "downloaded_at": 1783854408,
-      "play_count": 9,
-      "last_played": 1783935275
     }
   ],
   "liked_songs": [

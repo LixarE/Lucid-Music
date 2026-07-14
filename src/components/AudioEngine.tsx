@@ -83,10 +83,15 @@ export function AudioEngine() {
     const resolve = async () => {
       try {
         // Check if downloaded locally first
-        const status = await getDownloadStatus(currentSong.id);
-        if (status.downloaded) {
-          setResolvedUrl(`/api/downloads/stream/${currentSong.id}`);
-          return;
+        try {
+          const status = await getDownloadStatus(currentSong.id);
+          if (status.downloaded && status.download) {
+            const filename = status.download.file_path ? status.download.file_path.split(/[\\/]/).pop() : `${currentSong.id}.m4a`;
+            setResolvedUrl(`/files/${filename}`);
+            return;
+          }
+        } catch (downloadErr) {
+          console.warn('Failed to check download status, falling back to stream', downloadErr);
         }
 
         // JioSaavn has direct stream URL

@@ -47,9 +47,9 @@ export function DownloadsPage() {
     // Play from local stream
     const localSong = {
       ...song,
-      streamUrl: `/api/downloads/stream/${song.id}`,
+      streamUrl: song.streamLocalUrl,
     };
-    playSong(localSong as any, downloads.map(d => ({ ...d, streamUrl: `/api/downloads/stream/${d.id}` })) as any);
+    playSong(localSong as any, downloads.map(d => ({ ...d, streamUrl: d.streamLocalUrl })) as any);
   };
 
   const handleDelete = async (id: string) => {

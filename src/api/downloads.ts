@@ -22,7 +22,11 @@ export interface DownloadStats {
 
 export const getDownloads = async (): Promise<DownloadedSong[]> => {
   const { data } = await api.get('/downloads');
-  return data.map((d: any) => ({ ...d, streamLocalUrl: `/api/downloads/stream/${d.id}` }));
+  return data.map((d: any) => {
+    // Extract filename from file_path string
+    const filename = d.file_path ? d.file_path.split(/[\\/]/).pop() : `${d.id}.m4a`;
+    return { ...d, streamLocalUrl: `/files/${filename}` };
+  });
 };
 
 export const getDownloadStatus = async (id: string): Promise<{ downloaded: boolean; download: DownloadedSong | null }> => {
@@ -47,4 +51,4 @@ export const deleteDownload = async (id: string): Promise<void> => {
   await api.delete(`/downloads/${id}`);
 };
 
-export const getStreamUrl = (id: string): string => `/api/downloads/stream/${id}`;
+export const getStreamUrl = (id: string): string => `/files/${id}.m4a`;
