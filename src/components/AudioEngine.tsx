@@ -4,6 +4,8 @@ import { usePlayerStore } from '@/store/playerStore';
 import { useTrackerStore } from '@/store/trackerStore';
 import { getYouTubeStream } from '@/api/youtube';
 import { getDownloadStatus } from '@/api/downloads';
+import { Capacitor } from '@capacitor/core';
+import { MediaSession } from '@capgo/capacitor-media-session';
 
 export function AudioEngine() {
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -164,10 +166,20 @@ export function AudioEngine() {
       // readyState >= 2 (HAVE_CURRENT_DATA) means the browser has data to play.
       // If not ready yet, the canplay listener will fire and start playback.
       if (audio.readyState >= 2) {
-        audio.play().catch(() => setIsPlaying(false));
+        audio.play().catch(e => console.error('Play error', e));
       }
     } else {
       audio.pause();
+    }
+
+    try {
+      if (Capacitor.isNativePlatform()) {
+        MediaSession.setPlaybackState({ playbackState: isPlaying ? 'playing' : 'paused' });
+      } else if ('mediaSession' in navigator) {
+        navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+      }
+    } catch (e) {
+      console.error('MediaSession state error', e);
     }
   }, [isPlaying, resolvedUrl]);
 
@@ -189,17 +201,36 @@ export function AudioEngine() {
 
   // MediaSession API
   useEffect(() => {
-    if (!currentSong || !('mediaSession' in navigator)) return;
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: currentSong.title,
-      artist: currentSong.artist,
-      album: currentSong.album,
-      artwork: currentSong.albumArt ? [{ src: currentSong.albumArt, sizes: '512x512', type: 'image/jpeg' }] : [],
-    });
-    navigator.mediaSession.setActionHandler('play', () => setIsPlaying(true));
-    navigator.mediaSession.setActionHandler('pause', () => setIsPlaying(false));
-    navigator.mediaSession.setActionHandler('nexttrack', playNext);
-    navigator.mediaSession.setActionHandler('previoustrack', () => usePlayerStore.getState().playPrev());
+    if (!currentSong) return;
+
+    try {
+      if (Capacitor.isNativePlatform()) {
+        MediaSession.setMetadata({
+          title: currentSong.title,
+          artist: currentSong.artist || 'Unknown',
+          album: currentSong.album || 'Unknown',
+          artwork: currentSong.albumArt ? [{ src: currentSong.albumArt, sizes: '512x512', type: 'image/jpeg' }] : [],
+        });
+        
+        MediaSession.setActionHandler({ action: 'play' }, () => setIsPlaying(true));
+        MediaSession.setActionHandler({ action: 'pause' }, () => setIsPlaying(false));
+        MediaSession.setActionHandler({ action: 'nexttrack' }, playNext);
+        MediaSession.setActionHandler({ action: 'previoustrack' }, () => usePlayerStore.getState().playPrev());
+      } else if ('mediaSession' in navigator) {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: currentSong.title,
+          artist: currentSong.artist,
+          album: currentSong.album,
+          artwork: currentSong.albumArt ? [{ src: currentSong.albumArt, sizes: '512x512', type: 'image/jpeg' }] : [],
+        });
+        navigator.mediaSession.setActionHandler('play', () => setIsPlaying(true));
+        navigator.mediaSession.setActionHandler('pause', () => setIsPlaying(false));
+        navigator.mediaSession.setActionHandler('nexttrack', playNext);
+        navigator.mediaSession.setActionHandler('previoustrack', () => usePlayerStore.getState().playPrev());
+      }
+    } catch (e) {
+      console.error('MediaSession metadata error', e);
+    }
   }, [currentSong]);
 
   const onTimeUpdate = useCallback(() => {
