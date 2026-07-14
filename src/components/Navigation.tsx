@@ -18,9 +18,7 @@ export function Sidebar() {
       {/* Logo */}
       <div className="p-6 pb-4">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-gradient-brand flex items-center justify-center shadow-glow-sm">
-            <Disc3 size={20} className="text-white" />
-          </div>
+          <img src="/icon.png" alt="Lucid Logo" className="w-9 h-9 object-contain drop-shadow-[0_0_8px_rgba(61,94,255,0.4)]" />
           <div>
             <span className="font-display font-bold text-xl text-white">Lucid</span>
             <div className="text-white/30 text-xs">Music Streaming</div>
