@@ -52,17 +52,23 @@ export function MediaContextMenu({ song, onAddToPlaylist, onRemoveFromPlaylist }
   const [open, setOpen] = useState(false);
 
   return (
-    <DropdownMenu.Root open={open} onOpenChange={setOpen}>
-      <DropdownMenu.Trigger asChild>
-        <button
-          className="btn-icon w-9 h-9 opacity-0 group-hover:opacity-100 always-visible-touch transition-opacity bg-black/40 hover:bg-black/60 rounded-full flex items-center justify-center text-white outline-none"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <MoreHorizontal size={18} />
-        </button>
-      </DropdownMenu.Trigger>
+    <div className="relative flex items-center justify-center">
+      <button
+        className="btn-icon w-9 h-9 opacity-0 group-hover:opacity-100 always-visible-touch transition-opacity bg-black/40 hover:bg-black/60 rounded-full flex items-center justify-center text-white outline-none"
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen(prev => !prev);
+        }}
+      >
+        <MoreHorizontal size={18} />
+      </button>
 
-      <DropdownMenu.Portal>
+      <DropdownMenu.Root open={open} onOpenChange={setOpen}>
+        <DropdownMenu.Trigger asChild>
+          <div className="absolute inset-0 pointer-events-none opacity-0" />
+        </DropdownMenu.Trigger>
+
+        <DropdownMenu.Portal>
         <DropdownMenu.Content
           sideOffset={5}
           align="end"
@@ -143,5 +149,6 @@ export function MediaContextMenu({ song, onAddToPlaylist, onRemoveFromPlaylist }
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
+    </div>
   );
 }

@@ -115,7 +115,7 @@ const MobileLyrics = ({ currentSong, currentTime }: { currentSong: any, currentT
             {lyrics.lines.map((line, idx) => (
               <div
                 key={idx}
-                ref={el => lineRefs.current[idx] = el}
+                ref={el => { if (el) lineRefs.current[idx] = el; }}
                 onClick={() => usePlayerStore.getState().seek(line.time)}
                 className={clsx(
                   'text-center transition-all duration-300 font-bold cursor-pointer',

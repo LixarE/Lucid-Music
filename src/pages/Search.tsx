@@ -28,7 +28,7 @@ export function SearchPage() {
 
   const { data: results, isLoading } = useQuery({
     queryKey: ['search', debouncedQuery, filter],
-    queryFn: async () => {
+    queryFn: async (): Promise<any> => {
       if (!debouncedQuery) return null;
       if (filter === 'youtube') return { youtube: await searchYouTube(debouncedQuery) };
       if (filter === 'songs') return { songs: (await searchSongs(debouncedQuery)).songs };

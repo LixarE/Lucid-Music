@@ -18,7 +18,7 @@
     "appId": "com.lucid.desktop",
     "productName": "Lucid",
     "directories": {
-      "output": "dist_electron"
+      "output": "dist_electron_new"
     },
     "files": [
       "dist/**/*",

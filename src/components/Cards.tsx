@@ -84,9 +84,8 @@ export const SongCard = memo(function SongCard({ song, queue, index, showIndex =
   }
 
   return (
-    <motion.div
-      whileHover={{ y: -4 }}
-      className="glass-card p-3 cursor-pointer group"
+    <div
+      className="glass-card p-3 cursor-pointer group transition-transform duration-300 hover:-translate-y-1"
       onClick={handlePlay}
     >
       <div className="relative mb-3">
@@ -124,7 +123,7 @@ export const SongCard = memo(function SongCard({ song, queue, index, showIndex =
       </div>
       <div className="text-sm font-semibold text-white truncate mb-0.5">{song.title}</div>
       <div className="text-xs text-white/40 truncate">{song.artist}</div>
-    </motion.div>
+    </div>
   );
 });
 
@@ -137,7 +136,7 @@ interface AlbumCardProps {
 export function AlbumCard({ album, onClick }: AlbumCardProps) {
   const navigate = useNavigate();
   return (
-    <motion.div whileHover={{ y: -4 }} className="glass-card p-3 cursor-pointer group" onClick={onClick || (() => navigate(`/album/${album.id}`))}>
+    <div className="glass-card p-3 cursor-pointer group transition-transform duration-300 hover:-translate-y-1" onClick={onClick || (() => navigate(`/album/${album.id}`))}>
       <div className="relative mb-3">
         <img
           src={album.coverArt || album.cover_url || (typeof album.image === 'string' ? album.image : album.image?.[2]?.url) || '/placeholder-art.svg'}
@@ -149,7 +148,7 @@ export function AlbumCard({ album, onClick }: AlbumCardProps) {
       </div>
       <div className="text-sm font-semibold text-white truncate">{album.name || album.title}</div>
       <div className="text-xs text-white/40 truncate">{album.artist || album.subtitle || album.artists?.primary?.[0]?.name}</div>
-    </motion.div>
+    </div>
   );
 }
 
@@ -163,7 +162,7 @@ export function ArtistCard({ artist, onClick }: ArtistCardProps) {
   const navigate = useNavigate();
   const imgUrl = (typeof artist.image === 'string' ? artist.image : artist.image_url) || artist.profile_picture?.[2]?.url || '/placeholder-art.svg';
   return (
-    <motion.div whileHover={{ y: -4 }} className="flex flex-col items-center gap-3 p-4 cursor-pointer group" onClick={onClick || (() => navigate(artist.type === 'channel' || artist.source === 'youtube' ? `/youtube/channel/${artist.id}` : `/artist/${artist.id}`))}>
+    <div className="flex flex-col items-center gap-3 p-4 cursor-pointer group transition-transform duration-300 hover:-translate-y-1" onClick={onClick || (() => navigate(artist.type === 'channel' || artist.source === 'youtube' ? `/youtube/channel/${artist.id}` : `/artist/${artist.id}`))}>
       <div className="relative w-24 h-24">
         <img
           src={imgUrl}
@@ -177,7 +176,7 @@ export function ArtistCard({ artist, onClick }: ArtistCardProps) {
         <div className="text-sm font-semibold text-white truncate max-w-[100px]">{artist.name || artist.title}</div>
         <div className="text-xs text-white/40">{artist.type === 'channel' || artist.source === 'youtube' ? 'Channel' : 'Artist'}</div>
       </div>
-    </motion.div>
+    </div>
   );
 }
 
@@ -190,7 +189,7 @@ interface PlaylistCardProps {
 export function PlaylistCard({ playlist, onClick }: PlaylistCardProps) {
   const navigate = useNavigate();
   return (
-    <motion.div whileHover={{ y: -4 }} className="glass-card p-3 cursor-pointer group" onClick={onClick || (() => navigate(playlist.source === 'youtube' ? `/youtube/playlist/${playlist.id}` : `/playlist/${playlist.id}`))}>
+    <div className="glass-card p-3 cursor-pointer group transition-transform duration-300 hover:-translate-y-1" onClick={onClick || (() => navigate(playlist.source === 'youtube' ? `/youtube/playlist/${playlist.id}` : `/playlist/${playlist.id}`))}>
       <div className="relative mb-3">
         <img
           src={playlist.cover_url || playlist.coverArt || (typeof playlist.image === 'string' ? playlist.image : playlist.image?.[2]?.url) || (playlist.images && playlist.images[0]) || '/placeholder-art.svg'}
@@ -203,7 +202,7 @@ export function PlaylistCard({ playlist, onClick }: PlaylistCardProps) {
       <div className="text-xs text-white/40">
         {playlist.songCount || playlist.songs?.length || '0'} songs
       </div>
-    </motion.div>
+    </div>
   );
 }
 
