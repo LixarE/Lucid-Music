@@ -44,7 +44,6 @@ app.use('/api/settings', require('./routes/settings'));
 
 // Serve downloaded files dynamically
 const { getDownloadsDir } = require('./database');
-const path = require('path');
 app.get('/files/:filename', (req, res) => {
   const file = path.join(getDownloadsDir(), req.params.filename);
   res.sendFile(file);
