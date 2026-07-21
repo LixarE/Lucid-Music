@@ -1,11 +1,27 @@
 import { useState, useRef } from 'react';
-import { downloadJioSaavn, downloadYouTube, getDownloadStatus } from '@/api/downloads';
 import type { Song } from '@/api/jiosaavn';
+import { saveFile, getDownloadDir, readFile } from '@/lib/localFS';
+
+const blobToBase64 = (blob: Blob): Promise<string> => {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = reject;
+    reader.onload = () => {
+      const result = reader.result as string;
+      resolve(result.split(',')[1]);
+    };
+    reader.readAsDataURL(blob);
+  });
+};
+
+function sanitizeFilename(name: string) {
+  return (name || 'unknown').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').substring(0, 80);
+}
 
 export function useDownloadQueue() {
   const [isDownloading, setIsDownloading] = useState(false);
   const [isComplete, setIsComplete] = useState(false);
-  const [progress, setProgress] = useState(0); // 0 to 1
+  const [progress, setProgress] = useState(0); 
   const cancelRef = useRef(false);
 
   const startDownload = async (songs: Song[]) => {
@@ -15,46 +31,59 @@ export function useDownloadQueue() {
     cancelRef.current = false;
     
     let downloadedCount = 0;
+    const dirPath = await getDownloadDir();
 
     for (let i = 0; i < songs.length; i++) {
       if (cancelRef.current) break;
       const song = songs[i];
       
+      const safeTitle = sanitizeFilename(song.title);
+      const safeArtist = sanitizeFilename(song.artist);
+      const baseFilename = `${safeTitle}_${safeArtist}_${song.id}`;
+      const audioFileName = `${baseFilename}.m4a`;
+      const infoFileName = `${baseFilename}.info.json`;
+
       // Check if already downloaded
       try {
-        const status = await getDownloadStatus(song.id);
-        if (status?.downloaded) {
+        const existingInfo = await readFile(infoFileName, dirPath);
+        if (existingInfo) {
           downloadedCount++;
           setProgress(downloadedCount / songs.length);
           continue;
         }
       } catch (e) {
-        // ignore
+        // ignore error if file doesn't exist
       }
 
-      // Start download
-      if (song.source === 'jiosaavn') {
-        await downloadJioSaavn(song).catch(() => {});
-      } else {
-        await downloadYouTube(song).catch(() => {});
-      }
-
-      // Poll until downloaded (or max wait time 30s per song to avoid hanging forever)
-      let attempts = 0;
-      while (attempts < 30) {
-        if (cancelRef.current) break;
-        await new Promise(r => setTimeout(r, 1000));
-        try {
-          const status = await getDownloadStatus(song.id);
-          if (status?.downloaded) {
-            break;
-          }
-        } catch (e) {
-          // ignore
+      // Fetch the stream
+      try {
+        const backendUrl = import.meta.env.VITE_API_URL || '/api';
+        let streamEndpoint = '';
+        if (song.source === 'jiosaavn') {
+          streamEndpoint = `${backendUrl}/downloads/stream/jiosaavn?streamUrl=${encodeURIComponent(song.streamUrl || '')}`;
+        } else {
+          streamEndpoint = `${backendUrl}/downloads/stream/youtube?id=${song.id}`;
         }
-        attempts++;
+
+        const res = await fetch(streamEndpoint);
+        if (!res.ok) throw new Error('Failed to fetch stream');
+        
+        const blob = await res.blob();
+        if (cancelRef.current) break;
+
+        const base64Data = await blobToBase64(blob);
+        
+        // Save Audio File (Binary / Base64)
+        await saveFile(audioFileName, base64Data, dirPath, true);
+        
+        // Save Metadata File (Text / UTF-8)
+        const infoData = JSON.stringify({ ...song, downloaded_at: Date.now() }, null, 2);
+        await saveFile(infoFileName, infoData, dirPath, false);
+
+      } catch (err) {
+        console.error('Failed to download song:', song.title, err);
       }
-      
+
       downloadedCount++;
       setProgress(downloadedCount / songs.length);
     }

@@ -1,14 +1,13 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Download, Trash2, Play, HardDrive, Music, RefreshCw, Search } from 'lucide-react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { getDownloads, getDownloadStats, deleteDownload } from '@/api/downloads';
+import { Download, Trash2, Play, HardDrive, RefreshCw, Search } from 'lucide-react';
 import { usePlayerStore } from '@/store/playerStore';
-import type { DownloadedSong } from '@/api/downloads';
+import { useLocalDownloads } from '@/hooks/useLocalDownloads';
+import type { DownloadedSong } from '@/hooks/useLocalDownloads';
 import { clsx } from 'clsx';
 
 function formatBytes(bytes: number): string {
-  if (!bytes) return '0 B';
+  if (!bytes) return 'Unknown size';
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -22,29 +21,26 @@ function formatDuration(s: number) {
 }
 
 function formatDate(ts: number) {
-  return new Date(ts * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  if (!ts) return '';
+  return new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 export function DownloadsPage() {
   const playSong = usePlayerStore(s => s.playSong);
-  const queryClient = useQueryClient();
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
 
-  const { data: downloads = [], isLoading, refetch } = useQuery({
-    queryKey: ['downloads'],
-    queryFn: getDownloads,
-    refetchInterval: 30000, // poll every 30s — downloads don't change in real-time
-  });
+  const { downloads, loading, refetch, removeDownload } = useLocalDownloads();
 
-  const { data: stats } = useQuery({
-    queryKey: ['download-stats'],
-    queryFn: getDownloadStats,
-    refetchInterval: 30000,
-  });
+  const stats = useMemo(() => {
+    const totalSize = downloads.reduce((acc, curr) => acc + ((curr as any).file_size || 0), 0);
+    return {
+      count: downloads.length,
+      totalSizeMB: totalSize > 0 ? (totalSize / (1024 * 1024)).toFixed(2) : '?'
+    };
+  }, [downloads]);
 
   const handlePlay = (song: DownloadedSong) => {
-    // Play from local stream
     const localSong = {
       ...song,
       streamUrl: song.streamLocalUrl,
@@ -55,17 +51,15 @@ export function DownloadsPage() {
   const handleDelete = async (id: string) => {
     setDeletingId(id);
     try {
-      await deleteDownload(id);
-      await refetch();
-      queryClient.invalidateQueries({ queryKey: ['download-stats'] });
+      await removeDownload(id);
     } finally {
       setDeletingId(null);
     }
   };
 
   const filteredDownloads = downloads.filter(d => 
-    d.title.toLowerCase().includes(searchQuery.toLowerCase()) || 
-    d.artist.toLowerCase().includes(searchQuery.toLowerCase())
+    d.title?.toLowerCase().includes(searchQuery.toLowerCase()) || 
+    d.artist?.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   return (
@@ -77,13 +71,13 @@ export function DownloadsPage() {
             <h1 className="text-2xl font-display font-bold text-white">Downloads</h1>
             <p className="text-white/40 text-sm mt-0.5">Your offline music collection</p>
           </div>
-          <button onClick={() => refetch()} className="btn-icon w-9 h-9 text-white/50" title="Refresh">
-            <RefreshCw size={17} />
+          <button onClick={refetch} className="btn-icon w-9 h-9 text-white/50" title="Refresh">
+            <RefreshCw size={17} className={loading ? 'animate-spin' : ''} />
           </button>
         </div>
 
         {/* Storage Stats */}
-        {stats && (
+        {downloads.length > 0 && (
           <motion.div
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
@@ -95,13 +89,12 @@ export function DownloadsPage() {
             <div className="flex-1">
               <div className="flex items-center justify-between mb-2">
                 <span className="text-white font-semibold">{stats.count} songs downloaded</span>
-                <span className="text-white/40 text-sm">{stats.totalSizeMB} MB used</span>
+                <span className="text-white/40 text-sm">{stats.totalSizeMB !== '?' ? `${stats.totalSizeMB} MB used` : 'Local Files'}</span>
               </div>
-              {/* Visual bar */}
               <div className="h-1.5 bg-white/10 rounded-full overflow-hidden">
                 <motion.div
                   initial={{ width: 0 }}
-                  animate={{ width: `${Math.min(100, (parseFloat(stats.totalSizeMB) / 1000) * 100)}%` }}
+                  animate={{ width: stats.totalSizeMB !== '?' ? `${Math.min(100, (parseFloat(stats.totalSizeMB) / 1000) * 100)}%` : '100%' }}
                   className="h-full rounded-full"
                   style={{ background: 'linear-gradient(90deg, #3d5eff, #7c3aed)' }}
                 />
@@ -125,7 +118,7 @@ export function DownloadsPage() {
         )}
 
         {/* Downloads List */}
-        {isLoading && (
+        {loading && (
           <div className="space-y-2">
             {Array.from({ length: 5 }).map((_, i) => (
               <div key={i} className="skeleton h-16 rounded-xl" />
@@ -133,7 +126,7 @@ export function DownloadsPage() {
           </div>
         )}
 
-        {!isLoading && filteredDownloads.length === 0 && (
+        {!loading && filteredDownloads.length === 0 && (
           <div className="flex flex-col items-center justify-center py-20 text-white/30 gap-4">
             <div className="w-20 h-20 rounded-full bg-white/5 flex items-center justify-center">
               <Download size={32} />
@@ -144,10 +137,11 @@ export function DownloadsPage() {
             </div>
           </div>
         )}
-        {!isLoading && filteredDownloads.length > 0 && (
+        
+        {!loading && filteredDownloads.length > 0 && (
           <div className="space-y-2">
             <AnimatePresence>
-              {filteredDownloads.map((song, idx) => (
+              {filteredDownloads.map((song) => (
                 <motion.div
                   key={song.id}
                   initial={{ opacity: 0, x: -20 }}
@@ -171,7 +165,7 @@ export function DownloadsPage() {
                 {/* Info */}
                 <div className="flex-1 min-w-0">
                   <div className="text-sm font-medium text-white truncate">{song.title}</div>
-                  <div className="text-xs text-white/40 truncate">{song.artist} · {song.album}</div>
+                  <div className="text-xs text-white/40 truncate">{song.artist} {song.album ? `· ${song.album}` : ''}</div>
                   <div className="flex items-center gap-2 mt-0.5">
                     <span className={clsx(
                       'text-[10px] px-1.5 py-0.5 rounded-full',
@@ -179,8 +173,8 @@ export function DownloadsPage() {
                     )}>
                       {song.source === 'youtube' ? 'YouTube' : 'JioSaavn'}
                     </span>
-                    <span className="text-[10px] text-white/20">{song.quality} · .{song.format}</span>
-                    <span className="text-[10px] text-white/20">{formatBytes(song.file_size)}</span>
+                    {(song as any).quality && <span className="text-[10px] text-white/20">{(song as any).quality}</span>}
+                    {(song as any).file_size && <span className="text-[10px] text-white/20">{formatBytes((song as any).file_size)}</span>}
                   </div>
                 </div>
 
@@ -200,9 +194,9 @@ export function DownloadsPage() {
                     <div className="w-3.5 h-3.5 border border-red-400 border-t-transparent rounded-full animate-spin" />
                   ) : <Trash2 size={15} />}
                 </button>
-              </motion.div>
-            ))}
-          </AnimatePresence>
+                </motion.div>
+              ))}
+            </AnimatePresence>
           </div>
         )}
       </div>
