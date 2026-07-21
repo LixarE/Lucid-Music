@@ -48,7 +48,7 @@ const MobileQueue = () => {
             )}
             onClick={() => playAtIndex(idx)}
           >
-            <img src={song.albumArt || '/placeholder-art.svg'} alt={song.title} className="w-12 h-12 rounded-lg object-cover flex-shrink-0" />
+            <img src={song.albumArt || './placeholder-art.svg'} alt={song.title} className="w-12 h-12 rounded-lg object-cover flex-shrink-0" />
             <div className="flex-1 min-w-0">
               <div className={clsx('text-sm font-medium truncate', idx === queueIndex ? 'text-brand-300' : 'text-white')}>{song.title}</div>
               <div className="text-xs text-white/50 truncate">{song.artist}</div>
@@ -95,7 +95,7 @@ const MobileLyrics = ({ currentSong, currentTime }: { currentSong: any, currentT
     <div className="relative w-full h-full flex flex-col rounded-3xl overflow-hidden shadow-2xl bg-surface-0/50">
       <div 
         className="absolute inset-0 bg-cover bg-center opacity-70 blur-md scale-110" 
-        style={{ backgroundImage: `url("${currentSong.albumArt || '/placeholder-art.svg'}")` }} 
+        style={{ backgroundImage: `url("${currentSong.albumArt || './placeholder-art.svg'}")` }} 
       />
       <div className="absolute inset-0 bg-black/40" />
 
@@ -296,7 +296,7 @@ export function Player() {
           <div className="flex items-center gap-3 flex-1 min-w-0">
             <div className="relative flex-shrink-0">
               <img
-                src={currentSong.albumArt || '/placeholder-art.svg'}
+                src={currentSong.albumArt || './placeholder-art.svg'}
                 alt={currentSong.title}
                 className={clsx(
                   'w-14 h-14 rounded-xl object-cover shadow-card',
@@ -473,7 +473,7 @@ export function Player() {
           >
             <div className="relative flex-shrink-0">
               <img
-                src={currentSong.albumArt || '/placeholder-art.svg'}
+                src={currentSong.albumArt || './placeholder-art.svg'}
                 alt={currentSong.title}
                 className={clsx(
                   'w-12 h-12 rounded-xl object-cover shadow-lg',
@@ -604,7 +604,7 @@ export function Player() {
                       className="w-full max-w-xs aspect-square"
                     >
                       <img
-                        src={currentSong.albumArt || '/placeholder-art.svg'}
+                        src={currentSong.albumArt || './placeholder-art.svg'}
                         alt={currentSong.title}
                         className="w-full h-full rounded-3xl object-cover shadow-2xl"
                         style={{

@@ -58,7 +58,7 @@ export function ArtistPage() {
       <div className="relative h-64 md:h-80 flex items-end p-6 bg-gradient-to-t from-surface-0 to-transparent">
         <div 
           className="absolute inset-0 z-[-1] opacity-20 bg-cover bg-center blur-2xl" 
-          style={{ backgroundImage: `url(${artist.image || '/placeholder-art.svg'})` }} 
+          style={{ backgroundImage: `url(${artist.image || './placeholder-art.svg'})` }} 
         />
         
         <button 
@@ -70,7 +70,7 @@ export function ArtistPage() {
 
         <div className="flex flex-col md:flex-row gap-6 items-center md:items-end w-full pt-16 md:pt-0 text-center md:text-left">
           <img 
-            src={artist.image || '/placeholder-art.svg'} 
+            src={artist.image || './placeholder-art.svg'} 
             alt={artist.name} 
             className="w-40 h-40 md:w-52 md:h-52 rounded-full shadow-2xl object-cover border-4 border-surface-0" 
           />

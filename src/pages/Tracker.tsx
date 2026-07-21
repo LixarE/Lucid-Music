@@ -24,7 +24,7 @@ const ArtistLogo = ({ name, fallbackArt }: { name: string, fallbackArt?: string 
     staleTime: Infinity,
   });
 
-  const sources = [data, fallbackArt, '/placeholder-art.svg'].filter(Boolean) as string[];
+  const sources = [data, fallbackArt, './placeholder-art.svg'].filter(Boolean) as string[];
   const src = sources[Math.min(errorCount, sources.length - 1)];
 
   return (
@@ -53,7 +53,7 @@ const ChannelLogo = ({ name, fallbackArt }: { name: string, fallbackArt?: string
     staleTime: Infinity,
   });
 
-  const sources = [data, fallbackArt, '/placeholder-art.svg'].filter(Boolean) as string[];
+  const sources = [data, fallbackArt, './placeholder-art.svg'].filter(Boolean) as string[];
   const src = sources[Math.min(errorCount, sources.length - 1)];
 
   return (
@@ -352,7 +352,7 @@ export function Tracker() {
                 stats.topSongs.map((song, idx) => (
                   <div key={`${song.title}-${song.artist}`} className="flex items-center gap-3 p-2.5 rounded-xl active:bg-white/5 transition-colors">
                     <div className="text-lg font-black text-white/20 w-7 text-center flex-shrink-0">{idx + 1}</div>
-                    <img src={song.art || '/placeholder-art.svg'} alt="" className="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
+                    <img src={song.art || './placeholder-art.svg'} alt="" className="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
                     <div className="flex-1 truncate">
                       <div className="text-white font-medium text-sm truncate">{song.title}</div>
                       <div className="text-white/40 text-xs truncate">{song.artist} · {formatTime(song.duration)}</div>

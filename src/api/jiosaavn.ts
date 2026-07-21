@@ -83,12 +83,25 @@ export const getSong = async (id: string): Promise<Song> => {
 // Album details
 export const getAlbum = async (id: string): Promise<Album> => {
   const { data } = await api.get(`/jiosaavn/album/${id}`);
-  return data;
+  // Backend returns { id, title, artist, image, songs }
+  return {
+    ...data,
+    name: data.name || data.title,
+    coverArt: data.coverArt || data.image,
+  };
 };
 
 // Artist details
 export const getArtist = async (id: string): Promise<Artist> => {
   const { data } = await api.get(`/jiosaavn/artist/${id}`);
+  // Backend returns topAlbums with title and image
+  if (data.topAlbums) {
+    data.topAlbums = data.topAlbums.map((a: any) => ({
+      ...a,
+      name: a.name || a.title,
+      coverArt: a.coverArt || a.image,
+    }));
+  }
   return data;
 };
 

@@ -60,7 +60,7 @@ export const SongCard = memo(function SongCard({ song, queue, index, showIndex =
           </div>
         )}
         <img
-          src={song.albumArt || '/placeholder-art.svg'}
+          src={song.albumArt || './placeholder-art.svg'}
           alt={song.title}
           loading="lazy"
           className="w-10 h-10 rounded-lg object-cover flex-shrink-0"
@@ -90,7 +90,7 @@ export const SongCard = memo(function SongCard({ song, queue, index, showIndex =
     >
       <div className="relative mb-3">
         <img
-          src={song.albumArt || '/placeholder-art.svg'}
+          src={song.albumArt || './placeholder-art.svg'}
           alt={song.title}
           loading="lazy"
           className="w-full aspect-square object-cover rounded-xl"
@@ -139,7 +139,7 @@ export function AlbumCard({ album, onClick }: AlbumCardProps) {
     <div className="glass-card p-3 cursor-pointer group transition-transform duration-300 hover:-translate-y-1" onClick={onClick || (() => navigate(`/album/${album.id}`))}>
       <div className="relative mb-3">
         <img
-          src={album.coverArt || album.cover_url || (typeof album.image === 'string' ? album.image : album.image?.[2]?.url) || '/placeholder-art.svg'}
+          src={album.coverArt || album.cover_url || (typeof album.image === 'string' ? album.image : album.image?.[2]?.url) || './placeholder-art.svg'}
           alt={album.name}
           loading="lazy"
           className="w-full aspect-square object-cover rounded-xl"
@@ -160,7 +160,7 @@ interface ArtistCardProps {
 
 export function ArtistCard({ artist, onClick }: ArtistCardProps) {
   const navigate = useNavigate();
-  const imgUrl = (typeof artist.image === 'string' ? artist.image : artist.image_url) || artist.profile_picture?.[2]?.url || '/placeholder-art.svg';
+  const imgUrl = (typeof artist.image === 'string' ? artist.image : artist.image_url) || artist.profile_picture?.[2]?.url || './placeholder-art.svg';
   return (
     <div className="flex flex-col items-center gap-3 p-4 cursor-pointer group transition-transform duration-300 hover:-translate-y-1" onClick={onClick || (() => navigate(artist.type === 'channel' || artist.source === 'youtube' ? `/youtube/channel/${artist.id}` : `/artist/${artist.id}`))}>
       <div className="relative w-24 h-24">
@@ -192,7 +192,7 @@ export function PlaylistCard({ playlist, onClick }: PlaylistCardProps) {
     <div className="glass-card p-3 cursor-pointer group transition-transform duration-300 hover:-translate-y-1" onClick={onClick || (() => navigate(playlist.source === 'youtube' ? `/youtube/playlist/${playlist.id}` : `/playlist/${playlist.id}`))}>
       <div className="relative mb-3">
         <img
-          src={playlist.cover_url || playlist.coverArt || (typeof playlist.image === 'string' ? playlist.image : playlist.image?.[2]?.url) || (playlist.images && playlist.images[0]) || '/placeholder-art.svg'}
+          src={playlist.cover_url || playlist.coverArt || (typeof playlist.image === 'string' ? playlist.image : playlist.image?.[2]?.url) || (playlist.images && playlist.images[0]) || './placeholder-art.svg'}
           alt={playlist.title || playlist.name}
           loading="lazy"
           className="w-full aspect-square object-cover rounded-xl shadow-card"

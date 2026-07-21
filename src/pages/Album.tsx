@@ -50,7 +50,7 @@ export function AlbumPage() {
       <div className="relative min-h-[24rem] md:min-h-[20rem] flex flex-col justify-end p-6 bg-gradient-to-t from-surface-0 to-transparent pt-24">
         <div 
           className="absolute inset-0 z-[-1] opacity-20 bg-cover bg-center blur-2xl" 
-          style={{ backgroundImage: `url("${album.coverArt || '/placeholder-art.svg'}")` }} 
+          style={{ backgroundImage: `url("${album.coverArt || './placeholder-art.svg'}")` }} 
         />
         
         <button 
@@ -62,7 +62,7 @@ export function AlbumPage() {
 
         <div className="flex flex-col md:flex-row gap-6 items-center md:items-end w-full text-center md:text-left z-10 relative">
           <img 
-            src={album.coverArt || '/placeholder-art.svg'} 
+            src={album.coverArt || './placeholder-art.svg'} 
             alt={album.name} 
             className="w-40 h-40 md:w-52 md:h-52 rounded-xl shadow-2xl object-cover" 
           />

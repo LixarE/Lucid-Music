@@ -1,64 +1,18 @@
-import { collection, getDocs, setDoc, doc, deleteDoc, writeBatch, query, orderBy, limit } from 'firebase/firestore';
+import { collection, getDocs, setDoc, doc, deleteDoc, writeBatch, query, orderBy, limit, onSnapshot } from 'firebase/firestore';
+import type { Unsubscribe } from 'firebase/firestore';
 import { db, auth } from './firebase';
 import * as localDb from './libraryDB';
 
-// Sync from Firebase to Local (Cloud is source of truth)
-export const syncLibraryFromFirebase = async () => {
+let unsubscribeListeners: Unsubscribe[] = [];
+let playlistSongsUnsubscribers: Record<string, Unsubscribe> = {};
+
+// Sync from Firebase to Local (Cloud is source of truth) for non-realtime items
+export const syncNonRealtimeData = async () => {
   const user = auth.currentUser;
   if (!user || !db) return;
 
   try {
     const userRef = doc(db, 'users', user.uid);
-
-    // Fetch and sync Liked Songs
-    const likedSnap = await getDocs(collection(userRef, 'likedSongs'));
-    for (const d of likedSnap.docs) {
-      await localDb.addLocalLikedSong(d.data() as any);
-    }
-
-    // Fetch and sync Playlists
-    const playlistSnap = await getDocs(collection(userRef, 'playlists'));
-    console.log(`[SYNC] Found ${playlistSnap.docs.length} playlists in Firebase`);
-    
-    for (const d of playlistSnap.docs) {
-      const playlistData = d.data();
-      console.log(`[SYNC] Processing playlist:`, d.id, playlistData);
-      
-      const playlist = { 
-        id: d.id, 
-        created_at: Date.now(), 
-        updated_at: Date.now(), 
-        ...playlistData 
-      } as any;
-      
-      await localDb.createLocalPlaylist(playlist);
-      
-      // Fetch songs for this playlist
-      const songsSnap = await getDocs(collection(d.ref, 'songs'));
-      console.log(`[SYNC] Found ${songsSnap.docs.length} songs for playlist ${d.id}`);
-      
-      for (const songDoc of songsSnap.docs) {
-        const songData = songDoc.data();
-        if (songData && (songData.song || songData.id)) {
-           await localDb.addSongToLocalPlaylist(playlist.id, songData.song || songData, {
-             addedAt: songData.addedAt,
-             order: songData.order
-           });
-        }
-      }
-    }
-
-    // Fetch and sync Followed Artists
-    const artistSnap = await getDocs(collection(userRef, 'followedArtists'));
-    for (const d of artistSnap.docs) {
-      await localDb.addLocalFollowedArtist(d.data());
-    }
-
-    // Fetch and sync Saved Albums
-    const albumSnap = await getDocs(collection(userRef, 'savedAlbums'));
-    for (const d of albumSnap.docs) {
-      await localDb.addLocalSavedAlbum(d.data());
-    }
 
     // Fetch and sync Recently Played
     const recentSnap = await getDocs(query(collection(userRef, 'recentlyPlayed'), orderBy('playedAt', 'desc'), limit(50)));
@@ -78,15 +32,141 @@ export const syncLibraryFromFirebase = async () => {
     const historySnap = await getDocs(collection(userRef, 'searchHistory'));
     for (const d of historySnap.docs) {
       const data = d.data();
-      // Only push query strings since that's what addLocalSearchHistory expects
       if (data.query) {
         await localDb.addLocalSearchHistory(data.query);
       }
     }
 
   } catch (error) {
-    console.error('Failed to sync library from Firebase:', error);
+    console.error('Failed to sync non-realtime library data from Firebase:', error);
   }
+};
+
+export const setupRealtimeSync = (onUpdate: () => void) => {
+  const user = auth.currentUser;
+  if (!user || !db) return;
+
+  const userRef = doc(db, 'users', user.uid);
+
+  // Helper to trigger update with a tiny debounce to prevent rapid re-renders
+  let timeoutId: any;
+  const notifyStore = () => {
+    clearTimeout(timeoutId);
+    timeoutId = setTimeout(() => {
+      onUpdate();
+    }, 100);
+  };
+
+  // Liked Songs
+  const unsubLiked = onSnapshot(collection(userRef, 'likedSongs'), async (snap) => {
+    let changed = false;
+    for (const change of snap.docChanges()) {
+      if (change.type === 'added' || change.type === 'modified') {
+        await localDb.addLocalLikedSong(change.doc.data() as any);
+        changed = true;
+      }
+      if (change.type === 'removed') {
+        await localDb.removeLocalLikedSong(change.doc.id);
+        changed = true;
+      }
+    }
+    if (changed) notifyStore();
+  });
+  unsubscribeListeners.push(unsubLiked);
+
+  // Playlists
+  const unsubPlaylists = onSnapshot(collection(userRef, 'playlists'), async (snap) => {
+    let changed = false;
+    for (const change of snap.docChanges()) {
+      const pId = change.doc.id;
+      if (change.type === 'added' || change.type === 'modified') {
+        const playlistData = change.doc.data();
+        const playlist = { 
+          id: pId, 
+          created_at: playlistData.created_at || Date.now(), 
+          updated_at: playlistData.updated_at || Date.now(), 
+          ...playlistData 
+        } as any;
+        await localDb.createLocalPlaylist(playlist);
+        changed = true;
+        
+        if (!playlistSongsUnsubscribers[pId]) {
+           const unsubSongs = onSnapshot(collection(change.doc.ref, 'songs'), async (songSnap) => {
+             let songsChanged = false;
+             for (const sChange of songSnap.docChanges()) {
+               if (sChange.type === 'added' || sChange.type === 'modified') {
+                 const songData = sChange.doc.data();
+                 if (songData && (songData.song || songData.id)) {
+                   await localDb.addSongToLocalPlaylist(pId, songData.song || songData, {
+                     addedAt: songData.addedAt,
+                     order: songData.order
+                   });
+                   songsChanged = true;
+                 }
+               }
+               if (sChange.type === 'removed') {
+                 await localDb.removeSongFromLocalPlaylist(pId, sChange.doc.id);
+                 songsChanged = true;
+               }
+             }
+             if (songsChanged) notifyStore();
+           });
+           playlistSongsUnsubscribers[pId] = unsubSongs;
+        }
+      }
+      if (change.type === 'removed') {
+        await localDb.deleteLocalPlaylist(pId);
+        if (playlistSongsUnsubscribers[pId]) {
+          playlistSongsUnsubscribers[pId]();
+          delete playlistSongsUnsubscribers[pId];
+        }
+        changed = true;
+      }
+    }
+    if (changed) notifyStore();
+  });
+  unsubscribeListeners.push(unsubPlaylists);
+
+  // Followed Artists
+  const unsubArtists = onSnapshot(collection(userRef, 'followedArtists'), async (snap) => {
+    let changed = false;
+    for (const change of snap.docChanges()) {
+      if (change.type === 'added' || change.type === 'modified') {
+        await localDb.addLocalFollowedArtist(change.doc.data() as any);
+        changed = true;
+      }
+      if (change.type === 'removed') {
+        await localDb.removeLocalFollowedArtist(change.doc.id);
+        changed = true;
+      }
+    }
+    if (changed) notifyStore();
+  });
+  unsubscribeListeners.push(unsubArtists);
+
+  // Saved Albums
+  const unsubAlbums = onSnapshot(collection(userRef, 'savedAlbums'), async (snap) => {
+    let changed = false;
+    for (const change of snap.docChanges()) {
+      if (change.type === 'added' || change.type === 'modified') {
+        await localDb.addLocalSavedAlbum(change.doc.data() as any);
+        changed = true;
+      }
+      if (change.type === 'removed') {
+        await localDb.removeLocalSavedAlbum(change.doc.id);
+        changed = true;
+      }
+    }
+    if (changed) notifyStore();
+  });
+  unsubscribeListeners.push(unsubAlbums);
+};
+
+export const cleanupRealtimeSync = () => {
+  unsubscribeListeners.forEach(u => u());
+  unsubscribeListeners = [];
+  Object.values(playlistSongsUnsubscribers).forEach(u => u());
+  playlistSongsUnsubscribers = {};
 };
 
 // Helper to ensure we don't save local download metadata to Firestore

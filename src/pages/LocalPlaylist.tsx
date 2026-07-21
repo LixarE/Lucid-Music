@@ -104,7 +104,7 @@ export function LocalPlaylistPage() {
         {/* Background Blur */}
         <div 
           className="absolute inset-0 bg-cover bg-center opacity-20 blur-3xl saturate-150"
-          style={{ backgroundImage: `url(${playlist.cover_url || (coverImages.length > 0 ? coverImages[0] : '/placeholder-art.svg')})` }}
+          style={{ backgroundImage: `url(${playlist.cover_url || (coverImages.length > 0 ? coverImages[0] : './placeholder-art.svg')})` }}
         />
         
         <button 
@@ -118,7 +118,7 @@ export function LocalPlaylistPage() {
 
         <div className="flex flex-col md:flex-row gap-6 items-center md:items-end w-full pt-16 md:pt-0 text-center md:text-left relative z-10">
           <img 
-            src={playlist.cover_url || (coverImages.length > 0 ? coverImages[0] : '/placeholder-art.svg')} 
+            src={playlist.cover_url || (coverImages.length > 0 ? coverImages[0] : './placeholder-art.svg')} 
             alt={playlist.name} 
             className="w-40 h-40 md:w-52 md:h-52 rounded-xl shadow-2xl object-cover flex-shrink-0" 
           />

@@ -39,16 +39,24 @@ function AppContent() {
         useTrackerStore.getState().syncFromFirebase();
         
         // Sync cloud library to local indexedDB, then update Zustand state
-        const { syncLibraryFromFirebase } = await import('@/lib/librarySync');
-        await syncLibraryFromFirebase();
-        loadLibrary(); 
+        const { syncNonRealtimeData, setupRealtimeSync } = await import('@/lib/librarySync');
+        await syncNonRealtimeData();
+        setupRealtimeSync(() => {
+          useLibraryStore.getState().loadLibrary();
+        });
         
         // Invalidate react-query cache to refresh recent/history
         queryClient.invalidateQueries();
+      } else {
+        const { cleanupRealtimeSync } = await import('@/lib/librarySync');
+        cleanupRealtimeSync();
       }
     });
 
-    return () => unsubscribe();
+    return () => {
+      unsubscribe();
+      import('@/lib/librarySync').then(m => m.cleanupRealtimeSync()).catch(() => {});
+    };
   }, []);
 
   return (

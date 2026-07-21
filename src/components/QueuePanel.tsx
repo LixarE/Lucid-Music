@@ -76,7 +76,7 @@ export function QueuePanel() {
                   >
                     <div className="relative flex-shrink-0">
                       <img
-                        src={song.albumArt || '/placeholder-art.svg'}
+                        src={song.albumArt || './placeholder-art.svg'}
                         alt={song.title}
                         className="w-10 h-10 rounded-lg object-cover"
                       />

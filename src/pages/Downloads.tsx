@@ -159,7 +159,7 @@ export function DownloadsPage() {
                 {/* Art */}
                 <div className="relative flex-shrink-0">
                   <img
-                    src={song.albumArt || '/placeholder-art.svg'}
+                    src={song.albumArt || './placeholder-art.svg'}
                     alt={song.title}
                     className="w-12 h-12 rounded-xl object-cover"
                   />
