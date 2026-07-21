@@ -1,8 +1,9 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Download, Trash2, Play, HardDrive, RefreshCw, Search } from 'lucide-react';
+import { Download, Trash2, Play, HardDrive, RefreshCw, Search, Loader2 } from 'lucide-react';
 import { usePlayerStore } from '@/store/playerStore';
 import { useLocalDownloads } from '@/hooks/useLocalDownloads';
+import { useDownloadStore } from '@/store/downloadStore';
 import type { DownloadedSong } from '@/hooks/useLocalDownloads';
 import { clsx } from 'clsx';
 
@@ -31,6 +32,14 @@ export function DownloadsPage() {
   const [searchQuery, setSearchQuery] = useState('');
 
   const { downloads, loading, refetch, removeDownload } = useLocalDownloads();
+  const { isDownloading, progress, currentSong, downloadedIds } = useDownloadStore();
+
+  // Auto-refresh downloads list when a download completes
+  useEffect(() => {
+    if (!isDownloading) {
+      refetch();
+    }
+  }, [isDownloading, refetch]);
 
   const stats = useMemo(() => {
     const totalSize = downloads.reduce((acc, curr) => acc + ((curr as any).file_size || 0), 0);
@@ -75,6 +84,47 @@ export function DownloadsPage() {
             <RefreshCw size={17} className={loading ? 'animate-spin' : ''} />
           </button>
         </div>
+
+        {/* Active Download Progress */}
+        {isDownloading && currentSong && (
+          <motion.div
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="glass-card p-4 mb-6 border border-brand-500/30 bg-brand-500/5 relative overflow-hidden"
+          >
+            {/* Progress bar background */}
+            <div 
+              className="absolute top-0 left-0 bottom-0 bg-brand-500/10 transition-all duration-300 ease-out" 
+              style={{ width: `${progress}%` }} 
+            />
+            
+            <div className="relative flex items-center gap-4 z-10">
+              <div className="relative w-12 h-12 flex-shrink-0">
+                <img
+                  src={currentSong.albumArt || './placeholder-art.svg'}
+                  alt={currentSong.title}
+                  className="w-12 h-12 rounded-xl object-cover"
+                />
+                <div className="absolute inset-0 bg-black/40 rounded-xl flex items-center justify-center">
+                  <Loader2 size={20} className="text-white animate-spin" />
+                </div>
+              </div>
+              
+              <div className="flex-1 min-w-0">
+                <div className="text-sm font-semibold text-white truncate">Downloading: {currentSong.title}</div>
+                <div className="text-xs text-white/60 truncate">{currentSong.artist}</div>
+                
+                <div className="mt-2 h-1.5 bg-black/20 rounded-full overflow-hidden">
+                  <div 
+                    className="h-full bg-brand-500 rounded-full transition-all duration-300 ease-out"
+                    style={{ width: `${progress}%` }}
+                  />
+                </div>
+                <div className="text-[10px] text-white/40 mt-1 text-right">{Math.round(progress)}%</div>
+              </div>
+            </div>
+          </motion.div>
+        )}
 
         {/* Storage Stats */}
         {downloads.length > 0 && (
@@ -126,7 +176,7 @@ export function DownloadsPage() {
           </div>
         )}
 
-        {!loading && filteredDownloads.length === 0 && (
+        {!loading && filteredDownloads.length === 0 && !isDownloading && (
           <div className="flex flex-col items-center justify-center py-20 text-white/30 gap-4">
             <div className="w-20 h-20 rounded-full bg-white/5 flex items-center justify-center">
               <Download size={32} />

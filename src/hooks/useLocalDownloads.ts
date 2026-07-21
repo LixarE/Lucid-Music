@@ -23,7 +23,7 @@ export function useLocalDownloads() {
         try {
           const raw = await readFile(infoFile, dirPath);
           if (raw) {
-            const data = JSON.parse(raw);
+            const data = JSON.parse(raw as string);
             const audioFileName = infoFile.replace('.info.json', '.m4a');
             
             // Check if audio file actually exists in the directory

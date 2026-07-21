@@ -6,7 +6,7 @@ import { clsx } from 'clsx';
 import type { Song } from '@/api/jiosaavn';
 import { usePlayerStore } from '@/store/playerStore';
 import { useLibraryStore } from '@/store/libraryStore';
-import { getDownloadStatus, downloadJioSaavn, downloadYouTube } from '@/api/downloads';
+import { useDownloadStore } from '@/store/downloadStore';
 
 interface MediaContextMenuProps {
   song: Song;
@@ -21,32 +21,26 @@ export function MediaContextMenu({ song, onAddToPlaylist, onRemoveFromPlaylist }
     setSongToAdd: s.setSongToAdd,
   })));
   const { toggleLike, isLiked } = useLibraryStore();
+  
+  const { addToQueue: addDownloadQueue, downloadedIds, queue: downloadQueue } = useDownloadStore();
 
-  const [downloaded, setDownloaded] = useState(false);
-  const [downloading, setDownloading] = useState(false);
   const liked = isLiked(song.id);
+  const isDownloaded = downloadedIds.has(song.id);
+  const isDownloading = downloadQueue.some(s => s.id === song.id);
 
-  useEffect(() => {
-    getDownloadStatus(song.id).then(status => {
-      if (status?.downloaded) setDownloaded(true);
-    }).catch(() => {});
-  }, [song.id]);
-
-  const handleDownload = async () => {
-    if (downloaded || downloading) return;
-    setDownloading(true);
-    try {
-      if (song.source === 'jiosaavn') {
-        await downloadJioSaavn(song);
-      } else {
-        await downloadYouTube(song);
-      }
-      setDownloaded(true);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setTimeout(() => setDownloading(false), 2000);
-    }
+  const handleDownload = () => {
+    if (isDownloaded || isDownloading) return;
+    addDownloadQueue(song);
+    // Show a small notification toast/popup
+    const el = document.createElement('div');
+    el.className = 'fixed bottom-24 left-1/2 -translate-x-1/2 bg-brand-500 text-white px-4 py-2 rounded-full text-sm shadow-xl z-50 animate-in fade-in slide-in-from-bottom-5';
+    el.innerHTML = `Downloading ${song.title}...`;
+    document.body.appendChild(el);
+    setTimeout(() => {
+      el.classList.replace('animate-in', 'animate-out');
+      el.classList.add('fade-out', 'slide-out-to-bottom-5');
+      setTimeout(() => el.remove(), 300);
+    }, 2000);
   };
 
   const [open, setOpen] = useState(false);
@@ -125,7 +119,7 @@ export function MediaContextMenu({ song, onAddToPlaylist, onRemoveFromPlaylist }
               className="flex items-center gap-3 px-3 py-2 text-sm text-red-400 hover:text-red-300 hover:bg-white/10 rounded-lg cursor-pointer outline-none transition-colors"
               onClick={(e) => { e.stopPropagation(); onRemoveFromPlaylist(); }}
             >
-              <Trash2 size={16} />
+               <Trash2 size={16} />
               Remove from Playlist
             </DropdownMenu.Item>
           )}
@@ -133,17 +127,17 @@ export function MediaContextMenu({ song, onAddToPlaylist, onRemoveFromPlaylist }
           <DropdownMenu.Separator className="h-px bg-white/5 my-1" />
 
           <DropdownMenu.Item
-            disabled={downloaded}
+            disabled={isDownloaded}
             className={clsx(
               "flex items-center gap-3 px-3 py-2 text-sm rounded-lg outline-none transition-colors",
-              downloaded
+              isDownloaded
                 ? "text-brand-400 cursor-default"
                 : "text-white/80 hover:text-white hover:bg-white/10 cursor-pointer"
             )}
-            onClick={(e) => { e.stopPropagation(); handleDownload(); }}
+            onClick={(e) => { e.stopPropagation(); handleDownload(); setOpen(false); }}
           >
-            {downloaded ? <Check size={16} /> : <Download size={16} className={downloading ? 'animate-bounce text-brand-400' : 'text-white/50'} />}
-            {downloaded ? 'Available offline' : downloading ? 'Downloading...' : 'Download'}
+            {isDownloaded ? <Check size={16} /> : <Download size={16} className={isDownloading ? 'animate-bounce text-brand-400' : 'text-white/50'} />}
+            {isDownloaded ? 'Available offline' : isDownloading ? 'Downloading...' : 'Download'}
           </DropdownMenu.Item>
 
         </DropdownMenu.Content>

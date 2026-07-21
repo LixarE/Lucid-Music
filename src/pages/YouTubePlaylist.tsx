@@ -6,7 +6,7 @@ import { SongCard, SkeletonCard } from '@/components/Cards';
 import { ArrowLeft, Play, Clock, Heart, Download, Check, Tv2 } from 'lucide-react';
 import { usePlayerStore } from '@/store/playerStore';
 import { useLibraryStore } from '@/store/libraryStore';
-import { useDownloadQueue } from '@/hooks/useDownloadQueue';
+import { useDownloadStore } from '@/store/downloadStore';
 import { motion } from 'framer-motion';
 
 export function YouTubePlaylistPage() {
@@ -14,7 +14,7 @@ export function YouTubePlaylistPage() {
   const navigate = useNavigate();
   const playSong = usePlayerStore(s => s.playSong);
   const { saveRemotePlaylistAction } = useLibraryStore();
-  const { isDownloading, isComplete, startDownload } = useDownloadQueue();
+  const { isDownloading, addToQueue } = useDownloadStore();
   const [isSaved, setIsSaved] = useState(false);
 
   const { data: playlist, isLoading } = useQuery({
@@ -106,13 +106,24 @@ export function YouTubePlaylistPage() {
                   <Heart size={20} fill={isSaved ? 'currentColor' : 'none'} />
                 </button>
                 <button
-                  onClick={() => playlist.songs && startDownload(playlist.songs)}
-                  disabled={isDownloading || isComplete}
+                  onClick={() => {
+                    playlist.songs?.forEach((s: any) => addToQueue(s));
+                    // Show a small notification toast/popup
+                    const el = document.createElement('div');
+                    el.className = 'fixed bottom-24 left-1/2 -translate-x-1/2 bg-brand-500 text-white px-4 py-2 rounded-full text-sm shadow-xl z-50 animate-in fade-in slide-in-from-bottom-5';
+                    el.innerHTML = `Downloading Playlist...`;
+                    document.body.appendChild(el);
+                    setTimeout(() => {
+                      el.classList.replace('animate-in', 'animate-out');
+                      el.classList.add('fade-out', 'slide-out-to-bottom-5');
+                      setTimeout(() => el.remove(), 300);
+                    }, 2000);
+                  }}
+                  disabled={isDownloading}
                   className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-white/10 text-white/70 hover:text-brand-400 transition-colors"
                   title="Download All"
                 >
-                  {isComplete ? <Check size={20} className="text-brand-400" /> : 
-                   isDownloading ? <div className="w-4 h-4 border-2 border-brand-400 border-t-transparent rounded-full animate-spin" /> : 
+                  {isDownloading ? <div className="w-4 h-4 border-2 border-brand-400 border-t-transparent rounded-full animate-spin" /> : 
                    <Download size={20} />}
                 </button>
               </div>
