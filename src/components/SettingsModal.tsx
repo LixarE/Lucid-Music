@@ -11,7 +11,6 @@ import {
 } from 'firebase/auth';
 import type { User as FirebaseUser } from 'firebase/auth';
 import clsx from 'clsx';
-import { getBackendSettings, updateBackendSettings } from '@/api/settings';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -30,11 +29,11 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const [loading, setLoading] = useState(false);
 
   const { 
-    streamingQuality, downloadQuality, autoplay,
-    setStreamingQuality, setDownloadQuality, setAutoplay
+    streamingQuality, downloadQuality, autoplay, downloadLocation,
+    setStreamingQuality, setDownloadQuality, setAutoplay, setDownloadLocation
   } = useSettingsStore();
 
-  const [downloadLocation, setDownloadLocation] = useState('');
+  const [localDownloadLocation, setLocalDownloadLocation] = useState(downloadLocation);
   const [savingLocation, setSavingLocation] = useState(false);
   const [locationError, setLocationError] = useState('');
   const [locationSuccess, setLocationSuccess] = useState('');
@@ -48,24 +47,20 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
 
   useEffect(() => {
     if (activeTab === 'player') {
-      getBackendSettings().then(s => {
-        if (s.downloadLocation) setDownloadLocation(s.downloadLocation);
-      }).catch(console.error);
+      setLocalDownloadLocation(downloadLocation);
     }
-  }, [activeTab]);
+  }, [activeTab, downloadLocation]);
 
   const handleSaveLocation = async () => {
-    if (!downloadLocation.trim()) return;
     setSavingLocation(true);
     setLocationError('');
     setLocationSuccess('');
     try {
-      const res = await updateBackendSettings({ downloadLocation });
-      if (res.settings.downloadLocation) setDownloadLocation(res.settings.downloadLocation);
+      setDownloadLocation(localDownloadLocation);
       setLocationSuccess('Saved successfully!');
       setTimeout(() => setLocationSuccess(''), 3000);
     } catch (err: any) {
-      setLocationError(err.message);
+      setLocationError('Failed to save settings');
     } finally {
       setSavingLocation(false);
     }
@@ -246,8 +241,8 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
               <div className="flex gap-2">
                 <input
                   type="text"
-                  value={downloadLocation}
-                  onChange={(e) => setDownloadLocation(e.target.value)}
+                  value={localDownloadLocation}
+                  onChange={(e) => setLocalDownloadLocation(e.target.value)}
                   placeholder="Leave empty for default"
                   className="flex-1 bg-black/40 border border-white/10 rounded-xl px-4 py-2 text-white text-sm focus:outline-none focus:border-brand-500 transition-colors"
                 />

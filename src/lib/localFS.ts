@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
+import { useSettingsStore } from '@/store/settingsStore';
 
 declare global {
   interface Window {
@@ -18,8 +19,11 @@ export const isElectron = () => !!window.electronAPI;
 export const isAndroid = () => Capacitor.isNativePlatform();
 
 export const getDownloadDir = async (customPath?: string): Promise<string> => {
+  const storePath = useSettingsStore.getState().downloadLocation;
+  const path = customPath || storePath;
+  
   if (isElectron()) {
-    if (customPath) return customPath;
+    if (path) return path;
     const home = await window.electronAPI!.getHomeDir();
     return `${home}/Luids/offline`;
   } else {
