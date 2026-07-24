@@ -84,7 +84,7 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
       const infoFileName = `${baseFilename}.info.json`;
 
       try {
-        const backendUrl = import.meta.env.VITE_API_URL || '/api';
+        const backendUrl = 'http://localhost:3001/api';
         let streamEndpoint = '';
         if (song.source === 'jiosaavn') {
           streamEndpoint = `${backendUrl}/downloads/stream/jiosaavn?streamUrl=${encodeURIComponent(song.streamUrl || '')}`;

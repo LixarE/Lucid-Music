@@ -35,7 +35,18 @@ function createWindow() {
 }
 
 function startBackend() {
-  const backendPath = path.join(__dirname, '../backend/index.js');
+  // Use the bundled backend if available (since it has all dependencies packed), fallback to raw backend in dev
+  let backendPath = path.join(__dirname, '../dist/nodejs/index.js');
+  if (!fs.existsSync(backendPath)) {
+    backendPath = path.join(__dirname, '../backend/index.js');
+  }
+
+  // If running inside packaged asar, point to the unpacked version
+  if (backendPath.includes('app.asar')) {
+    backendPath = backendPath.replace('app.asar', 'app.asar.unpacked');
+  }
+
+  console.log('Starting backend at:', backendPath);
   
   backendProcess = fork(backendPath, [], {
     stdio: 'inherit',

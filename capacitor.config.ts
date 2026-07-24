@@ -5,7 +5,17 @@ const config: CapacitorConfig = {
   appName: 'Lucid',
   webDir: 'dist',
   server: {
-    cleartext: true
+    cleartext: true,
+    androidScheme: 'http'
+  },
+  plugins: {
+    Nodejs: {
+      nodeDir: 'nodejs',
+      startMode: 'manual'
+    },
+    CapacitorHttp: {
+      enabled: false
+    }
   }
 };
 

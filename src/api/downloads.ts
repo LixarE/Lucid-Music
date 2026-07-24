@@ -1,7 +1,7 @@
 import axios from 'axios';
 import type { Song } from './jiosaavn';
 
-const api = axios.create({ baseURL: import.meta.env.VITE_API_URL || '/api' });
+const api = axios.create({ baseURL: 'http://localhost:3001/api' });
 
 export interface DownloadedSong extends Song {
   file_path: string;

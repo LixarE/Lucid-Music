@@ -10,7 +10,8 @@
     "dev": "vite",
     "backend": "node backend/index.js",
     "start": "npx concurrently \"npm run dev\" \"npm run backend\"",
-    "build": "vite build",
+    "build-backend": "node scripts/build-backend.cjs",
+    "build": "vite build && npm run build-backend",
     "preview": "vite preview",
     "build-win": "npm run build && electron-builder --win"
   },
@@ -27,7 +28,8 @@
       "public/**/*"
     ],
     "asarUnpack": [
-      "backend/**/*"
+      "backend/**/*",
+      "dist/nodejs/**/*"
     ],
     "win": {
       "target": "nsis",
@@ -38,6 +40,8 @@
     "@capacitor/android": "8.4.1",
     "@capacitor/core": "8.4.1",
     "@capacitor/filesystem": "^8.1.2",
+    "@capawesome-team/capacitor-android-foreground-service": "^8.1.0",
+    "@capawesome/capacitor-nodejs": "^0.1.0",
     "@capgo/capacitor-media-session": "^8.0.29",
     "@radix-ui/react-dialog": "^1.1.19",
     "@radix-ui/react-dropdown-menu": "^2.1.20",
