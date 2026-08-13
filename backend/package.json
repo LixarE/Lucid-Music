@@ -9,6 +9,7 @@
     "dev": "nodemon index.js"
   },
   "dependencies": {
+    "@distube/ytdl-core": "^4.16.12",
     "cors": "^2.8.5",
     "crypto-js": "^4.2.0",
     "express": "^4.19.2",
@@ -16,11 +17,14 @@
     "lowdb": "^3.0.0",
     "morgan": "^1.10.0",
     "node-fetch": "^2.7.0",
+    "play-dl": "^1.9.7",
     "spotify-uri": "^4.1.0",
     "spotify-url-info": "^3.3.1",
     "spotifydl-core": "^0.2.0",
     "uuid": "^10.0.0",
-    "youtubei.js": "^17.2.0"
+    "youtube-ext": "^1.1.25",
+    "youtubei.js": "^17.2.0",
+    "ytdl-core-enhanced": "^2.3.0"
   },
   "devDependencies": {
     "nodemon": "^3.1.4"

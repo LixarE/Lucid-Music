@@ -31,7 +31,8 @@ export function AudioEngine() {
   const logPlay = useTrackerStore(s => s.logPlay);
 
   const [resolvedUrl, setResolvedUrl] = useState<string | null>(null);
-  
+  const retryCountRef = useRef(0);
+
   // Tracking
   const listenTimeRef = useRef(0);
   const lastSongRef = useRef(currentSong);
@@ -81,6 +82,7 @@ export function AudioEngine() {
     if (!currentSong) return;
     setIsLoading(true);
     setResolvedUrl(null);
+    retryCountRef.current = 0; // reset retry counter on new song
 
     const resolve = async () => {
       try {
@@ -102,7 +104,6 @@ export function AudioEngine() {
             setResolvedUrl(currentSong.streamUrl);
             return;
           } else {
-            // Fetch missing stream URL (e.g. for local playlist songs)
             const res = await fetch(`/api/jiosaavn/song/${currentSong.id}`);
             const data = await res.json();
             if (data.streamUrl) {
@@ -112,11 +113,18 @@ export function AudioEngine() {
           }
         }
 
-        // YouTube needs to fetch stream URL
+        // YouTube: resolve through backend (which handles caching + format selection)
         if (currentSong.source === 'youtube') {
-          const streamData = await getYouTubeStream(currentSong.id);
-          setResolvedUrl(streamData.streamUrl);
-          return;
+          try {
+            const streamData = await getYouTubeStream(currentSong.id);
+            setResolvedUrl(streamData.streamUrl);
+            return;
+          } catch (ytErr: any) {
+            if (ytErr.response?.status === 404) {
+              alert(`Cannot play "${currentSong.title}".\n\nYouTube has recently blocked native stream extraction, and the JioSaavn fallback has been disabled as requested. (Playback may still work on the Windows PC version).`);
+            }
+            throw ytErr;
+          }
         }
 
         console.warn('No stream URL available for:', currentSong.id);
@@ -310,7 +318,27 @@ export function AudioEngine() {
 
   const onWaiting = useCallback(() => setIsBuffering(true), []);
   const onCanPlay = useCallback(() => { setIsBuffering(false); setIsLoading(false); }, []);
-  const onError = useCallback(() => { setIsLoading(false); setIsBuffering(false); }, []);
+  
+  // On error: for YouTube songs, retry with a fresh stream URL (handles expired signed URLs)
+  const onError = useCallback(() => {
+    const song = usePlayerStore.getState().currentSong;
+    if (song?.source === 'youtube' && retryCountRef.current < 2) {
+      retryCountRef.current += 1;
+      console.warn(`YouTube stream error — retrying (attempt ${retryCountRef.current})...`);
+      setIsLoading(true);
+      setResolvedUrl(null);
+      // Bust the backend cache by appending a cache-buster, then re-fetch
+      getYouTubeStream(song.id, true).then(data => {
+        setResolvedUrl(data.streamUrl);
+      }).catch(() => {
+        setIsLoading(false);
+        setIsBuffering(false);
+      });
+    } else {
+      setIsLoading(false);
+      setIsBuffering(false);
+    }
+  }, []);
 
   return (
     <audio

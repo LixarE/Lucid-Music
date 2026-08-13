@@ -88,6 +88,10 @@ export const removeLocalLikedSong = async (id: string) => {
   const db = await initLibraryDB();
   await db.delete('likedSongs', id);
 };
+export const getAllLocalLikedSongIds = async (): Promise<string[]> => {
+  const db = await initLibraryDB();
+  return db.getAllKeys('likedSongs');
+};
 
 // --- Playlists ---
 export const getLocalPlaylists = async () => {
@@ -117,6 +121,17 @@ export const updateLocalPlaylist = async (id: string, updates: Partial<LocalPlay
   if (existing) {
     await db.put('playlists', { ...existing, ...updates });
   }
+};
+export const getAllLocalPlaylistIds = async (): Promise<string[]> => {
+  const db = await initLibraryDB();
+  return db.getAllKeys('playlists');
+};
+export const getAllLocalPlaylistSongIds = async (playlistId: string): Promise<string[]> => {
+  const db = await initLibraryDB();
+  const index = db.transaction('playlistSongs').store.index('by-playlist');
+  const songs = await index.getAll(playlistId);
+  // The key stored in playlistSongs is `${playlistId}_${songId}`, extract songId
+  return songs.map(s => s.song.id);
 };
 export const deleteLocalPlaylist = async (id: string) => {
   const db = await initLibraryDB();
@@ -223,6 +238,10 @@ export const removeLocalFollowedArtist = async (id: string) => {
   const db = await initLibraryDB();
   await db.delete('followedArtists', id);
 };
+export const getAllLocalFollowedArtistIds = async (): Promise<string[]> => {
+  const db = await initLibraryDB();
+  return db.getAllKeys('followedArtists');
+};
 
 export const getLocalSavedAlbums = async () => {
   const db = await initLibraryDB();
@@ -236,6 +255,10 @@ export const addLocalSavedAlbum = async (album: any & { addedAt?: number }) => {
 export const removeLocalSavedAlbum = async (id: string) => {
   const db = await initLibraryDB();
   await db.delete('savedAlbums', id);
+};
+export const getAllLocalSavedAlbumIds = async (): Promise<string[]> => {
+  const db = await initLibraryDB();
+  return db.getAllKeys('savedAlbums');
 };
 
 // --- Recently Played & Search History ---
