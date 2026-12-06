@@ -8,6 +8,7 @@ import { usePlayerStore } from '@/store/playerStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useDownloadStore } from '@/store/downloadStore';
 import { motion } from 'framer-motion';
+import { decodeHtml } from '@/utils/text';
 
 export function PlaylistPage() {
   const { id } = useParams<{ id: string }>();
@@ -50,7 +51,7 @@ export function PlaylistPage() {
       <div className="relative h-64 md:h-80 flex items-end p-6 bg-gradient-to-t from-surface-0 to-transparent">
         <div 
           className="absolute inset-0 z-[-1] opacity-20 bg-cover bg-center blur-2xl" 
-          style={{ backgroundImage: `url(${(playlist as any).image || playlist.coverArt || './placeholder-art.svg'})` }} 
+          style={{ backgroundImage: `url(${(playlist as any).image || playlist.coverArt || '/placeholder-art.svg'})` }} 
         />
         
         <button 
@@ -62,14 +63,14 @@ export function PlaylistPage() {
 
         <div className="flex flex-col md:flex-row gap-6 items-center md:items-end w-full pt-16 md:pt-0 text-center md:text-left">
           <img 
-            src={(playlist as any).image || playlist.coverArt || './placeholder-art.svg'} 
+            src={(playlist as any).image || playlist.coverArt || '/placeholder-art.svg'} 
             alt={(playlist as any).title || playlist.name} 
             className="w-40 h-40 md:w-52 md:h-52 rounded-xl shadow-2xl object-cover" 
           />
           <div className="flex-1">
             <h4 className="text-xs font-bold text-white/70 uppercase tracking-widest mb-2">Playlist</h4>
             <h1 className="text-3xl md:text-5xl font-display font-bold text-white mb-3 line-clamp-2">
-              {(playlist as any).title || playlist.name}
+              {decodeHtml((playlist as any).title || playlist.name)}
             </h1>
             <div className="flex items-center gap-3 text-white/60 text-sm justify-center md:justify-start">
               <span className="text-white font-medium">JioSaavn</span>
@@ -105,24 +106,18 @@ export function PlaylistPage() {
                 </button>
                 <button
                   onClick={() => {
-                    playlist.songs?.forEach(s => addToQueue(s));
-                    // Show a small notification toast/popup
-                    const el = document.createElement('div');
-                    el.className = 'fixed bottom-24 left-1/2 -translate-x-1/2 bg-brand-500 text-white px-4 py-2 rounded-full text-sm shadow-xl z-50 animate-in fade-in slide-in-from-bottom-5';
-                    el.innerHTML = `Downloading Playlist...`;
-                    document.body.appendChild(el);
-                    setTimeout(() => {
-                      el.classList.replace('animate-in', 'animate-out');
-                      el.classList.add('fade-out', 'slide-out-to-bottom-5');
-                      setTimeout(() => el.remove(), 300);
-                    }, 2000);
+                    if (playlist.songs?.length) {
+                      addToQueue(playlist.songs);
+                    }
                   }}
-                  disabled={isDownloading}
                   className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-white/10 text-white/70 hover:text-brand-400 transition-colors"
-                  title="Download All"
+                  title="Download All Songs"
                 >
-                  {isDownloading ? <div className="w-4 h-4 border-2 border-brand-400 border-t-transparent rounded-full animate-spin" /> : 
-                   <Download size={20} />}
+                  {isDownloading ? (
+                    <div className="w-4 h-4 border-2 border-brand-400 border-t-transparent rounded-full animate-spin" />
+                  ) : (
+                    <Download size={20} />
+                  )}
                 </button>
               </div>
             </div>

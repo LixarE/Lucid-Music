@@ -6,17 +6,30 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGri
 import { useQuery } from '@tanstack/react-query';
 import { searchArtists } from '@/api/jiosaavn';
 import { searchYouTube } from '@/api/youtube';
+import { searchYTMusic } from '@/api/ytmusic';
+import { decodeHtml } from '@/utils/text';
 
 const ArtistLogo = ({ name, fallbackArt }: { name: string, fallbackArt?: string }) => {
   const [errorCount, setErrorCount] = useState(0);
   const { data } = useQuery({
-    queryKey: ['artist-search-logo', name],
+    queryKey: ['artist-ytmusic-logo', name],
     queryFn: async () => {
       try {
-        const res = await searchArtists(name);
-        const img = res.artists?.[0]?.image;
-        if (img && img.includes('default')) return null;
-        return img || null;
+        // 1. Fetch artist DP from YouTube Music first
+        const ytmRes = await searchYTMusic(name, 'artists');
+        const ytmImg = ytmRes.artists?.[0]?.image;
+        if (ytmImg && !ytmImg.includes('default') && !ytmImg.includes('placeholder')) {
+          return ytmImg;
+        }
+
+        // 2. Fallback to JioSaavn if YT Music has no match
+        const saavnRes = await searchArtists(name);
+        const saavnImg = saavnRes.artists?.[0]?.image;
+        if (saavnImg && !saavnImg.includes('default') && !saavnImg.includes('placeholder')) {
+          return saavnImg;
+        }
+
+        return null;
       } catch {
         return null;
       }
@@ -24,13 +37,19 @@ const ArtistLogo = ({ name, fallbackArt }: { name: string, fallbackArt?: string 
     staleTime: Infinity,
   });
 
-  const sources = [data, fallbackArt, './placeholder-art.svg'].filter(Boolean) as string[];
+  const sources = [
+    data,
+    data && !data.includes('image-proxy') ? `http://localhost:3001/api/ytmusic/image-proxy?url=${encodeURIComponent(data)}` : null,
+    fallbackArt,
+    '/placeholder-art.svg'
+  ].filter(Boolean) as string[];
   const src = sources[Math.min(errorCount, sources.length - 1)];
 
   return (
     <img 
       src={src} 
       alt={name} 
+      referrerPolicy="no-referrer"
       className="w-10 h-10 rounded-full object-cover flex-shrink-0 bg-white/5" 
       loading="lazy"
       onError={() => setErrorCount(c => c + 1)}
@@ -53,13 +72,14 @@ const ChannelLogo = ({ name, fallbackArt }: { name: string, fallbackArt?: string
     staleTime: Infinity,
   });
 
-  const sources = [data, fallbackArt, './placeholder-art.svg'].filter(Boolean) as string[];
+  const sources = [data, fallbackArt, '/placeholder-art.svg'].filter(Boolean) as string[];
   const src = sources[Math.min(errorCount, sources.length - 1)];
 
   return (
     <img 
       src={src} 
       alt={name} 
+      referrerPolicy="no-referrer"
       className="w-12 h-12 rounded-full object-cover flex-shrink-0 bg-white/5" 
       loading="lazy"
       onError={() => setErrorCount(c => c + 1)}
@@ -94,20 +114,32 @@ export function Tracker() {
       endCutoff = customRange.end ? new Date(customRange.end).getTime() + (24 * 60 * 60 * 1000) - 1 : now;
     }
 
-    const filtered = events.filter(e => e.timestamp >= cutoff && e.timestamp <= endCutoff);
+    const filtered = (timeRange === 'all')
+      ? events
+      : events.filter(e => {
+          const ts = typeof e.timestamp === 'number' ? e.timestamp : Number(e.timestamp);
+          return !isNaN(ts) && ts >= cutoff && ts <= endCutoff;
+        });
 
     let totalSeconds = 0;
     let totalYtSeconds = 0;
     const artistData: Record<string, { duration: number, art?: string }> = {};
-    const songCount: Record<string, { title: string, artist: string, duration: number, art?: string }> = {};
+    const songCount: Record<string, { title: string, artist: string, duration: number, plays: number, art?: string }> = {};
     const ytChannelData: Record<string, { duration: number, art?: string }> = {};
     const dailyData: Record<string, number> = {};
+    const lastPlayInfo: Record<string, { timestamp: number, duration: number }> = {};
+    const seenSessionIds: Record<string, Set<string>> = {};
 
-    filtered.forEach(e => {
+    // Sort chronologically for accurate session-based play count
+    const chronological = [...filtered].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+
+    chronological.forEach(e => {
       totalSeconds += e.listenDuration;
 
-      // Check if YouTube
-      const isYt = e.source === 'youtube' || (!e.source && e.songId.length === 11);
+      // YouTube Music ('ytmusic') and JioSaavn ('jiosaavn') are music tracks:
+      // Both are added together into the main tracker (Total Listening Time, History Chart, Top Artists, Top Songs).
+      // Only standalone YouTube channel videos go to the separate YT Channel section.
+      const isYt = e.source === 'youtube';
 
       if (isYt) {
         totalYtSeconds += e.listenDuration;
@@ -124,14 +156,36 @@ export function Tracker() {
         }
         const songKey = `${e.title.toLowerCase().trim()}||${e.artist.toLowerCase().trim()}`;
         if (!songCount[songKey]) {
-          songCount[songKey] = { title: e.title, artist: e.artist, duration: 0, art: e.albumArt };
+          songCount[songKey] = { title: e.title, artist: e.artist, duration: 0, plays: 0, art: e.albumArt };
         }
         songCount[songKey].duration += e.listenDuration;
+
+        // Deduplicate play count by playback sessionId when available;
+        // for legacy events without sessionId, avoid double-counting mid-song visibility flushes.
+        if (e.sessionId) {
+          if (!seenSessionIds[songKey]) seenSessionIds[songKey] = new Set();
+          if (!seenSessionIds[songKey].has(e.sessionId)) {
+            songCount[songKey].plays += 1;
+            seenSessionIds[songKey].add(e.sessionId);
+          }
+        } else {
+          const prev = lastPlayInfo[songKey];
+          const isMidSongSplit = prev !== undefined
+            && prev.duration < 60
+            && Math.abs((e.timestamp - e.listenDuration * 1000) - prev.timestamp) <= 15000;
+          if (prev === undefined || (Math.abs(e.timestamp - prev.timestamp) >= 90000 && !isMidSongSplit)) {
+            songCount[songKey].plays += 1;
+          }
+        }
+        lastPlayInfo[songKey] = { timestamp: e.timestamp, duration: e.listenDuration };
+
+        if (!songCount[songKey].art && e.albumArt) songCount[songKey].art = e.albumArt;
       }
 
-      // Daily data (combined)
-      const date = new Date(e.timestamp).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-      dailyData[date] = (dailyData[date] || 0) + e.listenDuration;
+      // Daily data (combined) - using YYYY-MM-DD for stable, sortable keys
+      const dateObj = new Date(e.timestamp);
+      const isoDate = `${dateObj.getFullYear()}-${String(dateObj.getMonth() + 1).padStart(2, '0')}-${String(dateObj.getDate()).padStart(2, '0')}`;
+      dailyData[isoDate] = (dailyData[isoDate] || 0) + e.listenDuration;
     });
 
     const topArtists = Object.entries(artistData)
@@ -140,7 +194,7 @@ export function Tracker() {
       .map(([name, data]) => ({ name, duration: data.duration, art: data.art }));
 
     const topSongs = Object.values(songCount)
-      .sort((a, b) => b.duration - a.duration)
+      .sort((a, b) => (b.plays !== a.plays ? b.plays - a.plays : b.duration - a.duration))
       .slice(0, 10);
 
     const topYtChannels = Object.entries(ytChannelData)
@@ -154,12 +208,21 @@ export function Tracker() {
       const days = timeRange === '7d' ? 7 : 30;
       for (let i = days - 1; i >= 0; i--) {
         const d = new Date(now - i * 24 * 60 * 60 * 1000);
+        const isoDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
         const dateStr = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
         chartData.push({
           date: dateStr,
-          minutes: Math.round((dailyData[dateStr] || 0) / 60)
+          minutes: Math.round((dailyData[isoDate] || 0) / 60)
         });
       }
+    } else if (timeRange === 'today') {
+      const d = new Date();
+      const isoDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const dateStr = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      chartData.push({
+        date: dateStr,
+        minutes: Math.round((dailyData[isoDate] || 0) / 60)
+      });
     } else if (timeRange === 'custom' && customRange.start && customRange.end) {
       const start = new Date(customRange.start).getTime();
       const end = new Date(customRange.end).getTime();
@@ -167,20 +230,49 @@ export function Tracker() {
       for (let i = 0; i <= days; i++) {
         const d = new Date(start + i * 24 * 60 * 60 * 1000);
         if (d.getTime() > now) break;
+        const isoDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
         const dateStr = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
         chartData.push({
           date: dateStr,
-          minutes: Math.round((dailyData[dateStr] || 0) / 60)
+          minutes: Math.round((dailyData[isoDate] || 0) / 60)
         });
       }
     } else {
-      // all time or custom without dates
-      Object.entries(dailyData).forEach(([date, sec]) => {
-        chartData.push({ date, minutes: Math.round(sec / 60) });
-      });
+      // all time: sort chronologically
+      const sortedKeys = Object.keys(dailyData).sort();
+      if (sortedKeys.length > 30) {
+        // Group by month YYYY-MM if there are many days
+        const monthlyData: Record<string, number> = {};
+        sortedKeys.forEach(isoDate => {
+          const monthKey = isoDate.slice(0, 7); // "YYYY-MM"
+          monthlyData[monthKey] = (monthlyData[monthKey] || 0) + dailyData[isoDate];
+        });
+        Object.entries(monthlyData).forEach(([monthKey, sec]) => {
+          const [year, month] = monthKey.split('-');
+          const d = new Date(Number(year), Number(month) - 1, 1);
+          const dateStr = d.toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
+          chartData.push({ date: dateStr, minutes: Math.round(sec / 60) });
+        });
+      } else {
+        sortedKeys.forEach(isoDate => {
+          const [year, month, day] = isoDate.split('-');
+          const d = new Date(Number(year), Number(month) - 1, Number(day));
+          const dateStr = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+          chartData.push({ date: dateStr, minutes: Math.round(dailyData[isoDate] / 60) });
+        });
+      }
     }
 
-    return { totalSeconds, totalYtSeconds, topArtists, topSongs, topYtChannels, chartData, uniqueSongs: new Set(filtered.map(e => e.songId)).size };
+    return {
+      totalSeconds,
+      totalYtSeconds,
+      topArtists,
+      topSongs,
+      topYtChannels,
+      chartData,
+      uniqueSongs: new Set(filtered.map(e => e.songId)).size,
+      uniqueArtists: new Set(filtered.map(e => e.artist)).size
+    };
   }, [events, timeRange, customRange]);
 
   const formatTime = (sec: number) => {
@@ -274,7 +366,7 @@ export function Tracker() {
                 <h3 className="font-medium text-xs md:text-sm">Unique Artists</h3>
               </div>
               <div className="text-2xl md:text-4xl font-bold text-white">
-                {new Set(events.map(e => e.artist)).size}
+                {stats.uniqueArtists}
               </div>
             </div>
           </div>
@@ -286,9 +378,9 @@ export function Tracker() {
             <BarChart3 className="text-brand-400" size={20} />
             <h2 className="text-base md:text-xl font-bold">Listening History (Minutes)</h2>
           </div>
-          <div className="h-44 md:h-72 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={stats.chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+          <div className="h-44 md:h-72 w-full outline-none focus:outline-none select-none [&_*]:outline-none [&_*]:focus:outline-none">
+            <ResponsiveContainer width="100%" height="100%" className="outline-none focus:outline-none">
+              <BarChart data={stats.chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }} style={{ outline: 'none' }} tabIndex={-1}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#ffffff10" vertical={false} />
                 <XAxis dataKey="date" stroke="#ffffff50" tick={{ fill: '#ffffff50', fontSize: 10 }} axisLine={false} tickLine={false} />
                 <YAxis stroke="#ffffff50" tick={{ fill: '#ffffff50', fontSize: 10 }} axisLine={false} tickLine={false} />
@@ -352,10 +444,15 @@ export function Tracker() {
                 stats.topSongs.map((song, idx) => (
                   <div key={`${song.title}-${song.artist}`} className="flex items-center gap-3 p-2.5 rounded-xl active:bg-white/5 transition-colors">
                     <div className="text-lg font-black text-white/20 w-7 text-center flex-shrink-0">{idx + 1}</div>
-                    <img src={song.art || './placeholder-art.svg'} alt="" className="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
-                    <div className="flex-1 truncate">
-                      <div className="text-white font-medium text-sm truncate">{song.title}</div>
-                      <div className="text-white/40 text-xs truncate">{song.artist} · {formatTime(song.duration)}</div>
+                    <img src={song.art || '/placeholder-art.svg'} alt="" referrerPolicy="no-referrer" className="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
+                    <div className="flex-1 min-w-0">
+                      <div className="text-white font-medium text-sm truncate">{decodeHtml(song.title)}</div>
+                      <div className="flex items-center text-white/40 text-xs min-w-0">
+                        <span className="truncate">{decodeHtml(song.artist)}</span>
+                        <span className="shrink-0 whitespace-nowrap ml-1">
+                          · {song.plays} {song.plays === 1 ? 'play' : 'plays'} · {formatTime(song.duration)}
+                        </span>
+                      </div>
                     </div>
                   </div>
                 ))
@@ -366,6 +463,19 @@ export function Tracker() {
 
         {/* YouTube Section */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-white/5">
+          {/* Total YT Listening */}
+          <div className="glass-card p-6 flex flex-col page-section">
+            <div className="flex items-center gap-3 text-white mb-6">
+              <Clock className="text-red-500" size={24} />
+              <h2 className="text-xl font-bold">Total YT Listening</h2>
+            </div>
+            <div className="flex-1 flex items-center justify-center">
+              <div className="text-5xl font-black text-white bg-clip-text text-transparent bg-gradient-to-br from-white to-white/40 drop-shadow-sm">
+                {formatTime(stats.totalYtSeconds)}
+              </div>
+            </div>
+          </div>
+
           {/* Top YT Channels */}
           <div className="glass-card p-6 page-section">
             <div className="flex items-center gap-3 text-white mb-6">
@@ -387,19 +497,6 @@ export function Tracker() {
                   </div>
                 ))
               )}
-            </div>
-          </div>
-
-          {/* Total YT Listening */}
-          <div className="glass-card p-6 flex flex-col page-section">
-            <div className="flex items-center gap-3 text-white mb-6">
-              <Clock className="text-red-500" size={24} />
-              <h2 className="text-xl font-bold">Total YT Listening</h2>
-            </div>
-            <div className="flex-1 flex items-center justify-center">
-              <div className="text-5xl font-black text-white bg-clip-text text-transparent bg-gradient-to-br from-white to-white/40 drop-shadow-sm">
-                {formatTime(stats.totalYtSeconds)}
-              </div>
             </div>
           </div>
         </div>

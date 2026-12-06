@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { MoreHorizontal, Play, Plus, Heart, Download, Check, ListMusic, Trash2 } from 'lucide-react';
+import { MoreHorizontal, Play, Plus, Heart, Download, Check, ListMusic, Trash2, Info } from 'lucide-react';
 import { clsx } from 'clsx';
 import type { Song } from '@/api/jiosaavn';
 import { usePlayerStore } from '@/store/playerStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useDownloadStore } from '@/store/downloadStore';
+import { decodeHtml } from '@/utils/text';
 
 interface MediaContextMenuProps {
   song: Song;
@@ -15,18 +16,21 @@ interface MediaContextMenuProps {
 }
 
 export function MediaContextMenu({ song, onAddToPlaylist, onRemoveFromPlaylist }: MediaContextMenuProps) {
-  const { addNextToQueue, addToQueue, setSongToAdd } = usePlayerStore(useShallow(s => ({
+  const { addNextToQueue, addToQueue, setSongToAdd, openCredits } = usePlayerStore(useShallow(s => ({
     addNextToQueue: s.addNextToQueue,
     addToQueue: s.addToQueue,
     setSongToAdd: s.setSongToAdd,
+    openCredits: s.openCredits,
   })));
   const { toggleLike, isLiked } = useLibraryStore();
   
-  const { addToQueue: addDownloadQueue, downloadedIds, queue: downloadQueue } = useDownloadStore();
+  const addDownloadQueue = useDownloadStore(s => s.addToQueue);
+  const isDownloaded = useDownloadStore(s => s.downloadedIds.has(song.id));
+  const isDownloading = useDownloadStore(s =>
+    (s.isDownloading && s.currentSong?.id === song.id) || s.queue.some(q => q.id === song.id)
+  );
 
   const liked = isLiked(song.id);
-  const isDownloaded = downloadedIds.has(song.id);
-  const isDownloading = downloadQueue.some(s => s.id === song.id);
 
   const handleDownload = () => {
     if (isDownloaded || isDownloading) return;
@@ -34,7 +38,7 @@ export function MediaContextMenu({ song, onAddToPlaylist, onRemoveFromPlaylist }
     // Show a small notification toast/popup
     const el = document.createElement('div');
     el.className = 'fixed bottom-24 left-1/2 -translate-x-1/2 bg-brand-500 text-white px-4 py-2 rounded-full text-sm shadow-xl z-50 animate-in fade-in slide-in-from-bottom-5';
-    el.innerHTML = `Downloading ${song.title}...`;
+    el.textContent = `Downloading ${decodeHtml(song.title)}...`;
     document.body.appendChild(el);
     setTimeout(() => {
       el.classList.replace('animate-in', 'animate-out');
@@ -71,8 +75,8 @@ export function MediaContextMenu({ song, onAddToPlaylist, onRemoveFromPlaylist }
         >
           {/* Header */}
           <DropdownMenu.Label className="px-3 py-2 border-b border-white/5 mb-1 cursor-default max-w-full overflow-hidden">
-            <div className="text-sm font-semibold text-white truncate w-full">{song.title}</div>
-            <div className="text-xs text-white/50 truncate w-full">{song.artist}</div>
+            <div className="text-sm font-semibold text-white truncate w-full">{decodeHtml(song.title)}</div>
+            <div className="text-xs text-white/50 truncate w-full">{decodeHtml(song.artist)}</div>
           </DropdownMenu.Label>
 
           {/* Options */}
@@ -90,6 +94,18 @@ export function MediaContextMenu({ song, onAddToPlaylist, onRemoveFromPlaylist }
           >
             <ListMusic size={16} className="text-brand-400" />
             Add to Queue
+          </DropdownMenu.Item>
+
+          <DropdownMenu.Item
+            className="flex items-center gap-3 px-3 py-2 text-sm text-white/80 hover:text-white hover:bg-white/10 rounded-lg cursor-pointer outline-none transition-colors"
+            onClick={(e) => {
+              e.stopPropagation();
+              openCredits(song);
+              setOpen(false);
+            }}
+          >
+            <Info size={16} className="text-brand-400" />
+            View Credits
           </DropdownMenu.Item>
 
           <DropdownMenu.Separator className="h-px bg-white/5 my-1" />

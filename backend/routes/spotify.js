@@ -1,20 +1,22 @@
 const express = require('express');
 const fetch = require('node-fetch');
 const spotify = require('spotify-url-info')(fetch);
+const { SPOTIFY_DOMAINS, validateUpstreamUrl } = require('../utils/security');
 const router = express.Router();
 
 router.get('/playlist', async (req, res) => {
   try {
     const { url } = req.query;
-    if (!url) {
-      return res.status(400).json({ error: 'Missing Spotify URL' });
+    const validUrl = validateUpstreamUrl(url, SPOTIFY_DOMAINS, { requireHttps: true });
+    if (!validUrl) {
+      return res.status(400).json({ error: 'Valid Spotify HTTPS URL required' });
     }
 
-    console.log(`[Spotify] Fetching metadata for ${url}`);
+    console.log(`[Spotify] Fetching metadata for ${validUrl.toString()}`);
     
     // Get tracks from Spotify URL
-    const tracks = await spotify.getTracks(url);
-    const data = await spotify.getData(url); // to get playlist title & cover
+    const tracks = await spotify.getTracks(validUrl.toString());
+    const data = await spotify.getData(validUrl.toString()); // to get playlist title & cover
     
     if (!tracks || tracks.length === 0) {
       return res.status(404).json({ error: 'No tracks found for this URL.' });

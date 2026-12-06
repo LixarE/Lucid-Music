@@ -1,48 +1,76 @@
 export const generatePlaylistCover = async (imageUrls: string[]): Promise<string | null> => {
   if (!imageUrls || imageUrls.length === 0) return null;
   
-  // We need exactly 4 images for the collage grid, repeating if necessary
+  // We need up to 4 images for the collage grid
   const images = [...Array(4)].map((_, i) => imageUrls[i % imageUrls.length]);
 
   return new Promise((resolve) => {
+    let isResolved = false;
+    const safeResolve = (val: string | null) => {
+      if (!isResolved) {
+        isResolved = true;
+        resolve(val);
+      }
+    };
+
+    // Safety timeout: never hang forever on slow or blocked image loads
+    const timer = setTimeout(() => {
+      safeResolve(images[0] || null);
+    }, 4000);
+
     const canvas = document.createElement('canvas');
     canvas.width = 600;
     canvas.height = 600;
     const ctx = canvas.getContext('2d');
     if (!ctx) {
-      resolve(images[0]);
+      clearTimeout(timer);
+      safeResolve(images[0]);
       return;
     }
 
     let loadedCount = 0;
     const imgElements = images.map(url => {
       const img = new Image();
-      img.crossOrigin = 'anonymous'; // Important for fetching external images to canvas
+      img.crossOrigin = 'anonymous';
       img.src = url;
       return img;
     });
 
     const drawGrid = () => {
-      // 2x2 grid
-      const size = 300;
-      
-      // Top Left (Pic2)
-      ctx.drawImage(imgElements[1], 0, 0, size, size);
-      // Top Right (Pic1)
-      ctx.drawImage(imgElements[0], size, 0, size, size);
-      // Bottom Left (Pic3)
-      ctx.drawImage(imgElements[2], 0, size, size, size);
-      // Bottom Right (Pic4)
-      ctx.drawImage(imgElements[3], size, size, size, size);
-
+      clearTimeout(timer);
       try {
-        // Export to a highly compressed jpeg Data URI to save DB space
+        const size = 300;
+        const positions = [
+          [size, 0],   // Top Right
+          [0, 0],      // Top Left
+          [0, size],   // Bottom Left
+          [size, size] // Bottom Right
+        ];
+
+        let drawnAny = false;
+        for (let i = 0; i < 4; i++) {
+          const img = imgElements[i];
+          const [x, y] = positions[i];
+          if (img.complete && img.naturalWidth > 0) {
+            try {
+              ctx.drawImage(img, x, y, size, size);
+              drawnAny = true;
+            } catch (drawErr) {
+              console.warn('Canvas drawImage error for collage:', drawErr);
+            }
+          }
+        }
+
+        if (!drawnAny) {
+          safeResolve(images[0]);
+          return;
+        }
+
         const dataUrl = canvas.toDataURL('image/jpeg', 0.7);
-        resolve(dataUrl);
+        safeResolve(dataUrl);
       } catch (err) {
-        console.error('Failed to export canvas to data URI (likely CORS issue):', err);
-        // Fallback to the first image if CORS blocks canvas read
-        resolve(images[0]);
+        console.warn('Failed to export canvas to data URI (fallback to first image):', err);
+        safeResolve(images[0]);
       }
     };
 
@@ -52,9 +80,11 @@ export const generatePlaylistCover = async (imageUrls: string[]): Promise<string
         if (loadedCount === 4) drawGrid();
       };
       img.onerror = () => {
-        loadedCount++; // Count errors too so it eventually resolves
+        loadedCount++;
         if (loadedCount === 4) drawGrid();
       };
     });
   });
 };
+
+export const FALLBACK_ART = "data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200' fill='none'%3E%3Crect width='200' height='200' rx='20' fill='%23111128'/%3E%3Ccircle cx='100' cy='100' r='50' stroke='%233d5eff' stroke-width='4' fill='none'/%3E%3Ccircle cx='100' cy='100' r='15' fill='%233d5eff'/%3E%3Ccircle cx='100' cy='100' r='6' fill='white'/%3E%3C/svg%3E";

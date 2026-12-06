@@ -10,9 +10,12 @@
   },
   "dependencies": {
     "@distube/ytdl-core": "^4.16.12",
+    "@xenova/transformers": "^2.17.2",
+    "bgutils-js": "^4.0.3",
     "cors": "^2.8.5",
     "crypto-js": "^4.2.0",
     "express": "^4.19.2",
+    "fuse.js": "^7.5.0",
     "jiosaavn-sdk": "^1.0.0",
     "lowdb": "^3.0.0",
     "morgan": "^1.10.0",
@@ -24,7 +27,8 @@
     "uuid": "^10.0.0",
     "youtube-ext": "^1.1.25",
     "youtubei.js": "^17.2.0",
-    "ytdl-core-enhanced": "^2.3.0"
+    "ytdl-core-enhanced": "^2.3.0",
+    "ytmusic-api": "^6.0.0"
   },
   "devDependencies": {
     "nodemon": "^3.1.4"

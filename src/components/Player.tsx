@@ -3,13 +3,19 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Play, Pause, SkipBack, SkipForward, Volume2, VolumeX,
   Shuffle, Repeat, Repeat1, Heart, Download, ListMusic,
-  Mic2, ChevronDown, Plus, CheckCircle2, X, Trash2
+  Mic2, ChevronDown, Plus, CheckCircle2, X, Trash2, Info, Timer, History, Loader2
 } from 'lucide-react';
+import { MobileCredits } from './MobileCredits';
+import { MarqueeText } from './MarqueeText';
+import { SleepTimerModal } from './SleepTimerModal';
+import { useTimerStore, formatTimerBadge, formatTimerDisplay } from '@/store/timerStore';
 import { usePlayerStore } from '@/store/playerStore';
 import { useLibraryStore } from '@/store/libraryStore';
-import { downloadJioSaavn, downloadYouTube, getDownloadStatus } from '@/api/downloads';
+import { useDownloadStore } from '@/store/downloadStore';
 import { getLyrics, type Lyrics } from '@/api/lyrics';
 import { clsx } from 'clsx';
+import { decodeHtml } from '@/utils/text';
+import { FALLBACK_ART } from '@/lib/imageUtils';
 
 function formatTime(s: number) {
   if (!isFinite(s) || isNaN(s)) return '0:00';
@@ -19,45 +25,138 @@ function formatTime(s: number) {
 }
 
 const MobileQueue = () => {
-  const { queue, queueIndex, shuffle, shuffledQueue, playAtIndex, removeFromQueue, clearQueue } = usePlayerStore();
+  const { queue, queueIndex, shuffle, shuffledQueue, playAtIndex, removeFromQueue, clearQueue, currentSong } = usePlayerStore();
   const displayQueue = shuffle ? shuffledQueue : queue;
-  const activeItemRef = useRef<HTMLDivElement>(null);
+  const [showPrevious, setShowPrevious] = useState(false);
 
-  useEffect(() => {
-    activeItemRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, [queueIndex]);
+  if (displayQueue.length === 0 && !currentSong) return null;
 
-  if (displayQueue.length === 0) return null;
+  const currentIdx = Math.max(0, queueIndex);
+  const currentItem = displayQueue[currentIdx] || currentSong;
+  const previousSongs = currentIdx > 0 ? displayQueue.slice(0, currentIdx) : [];
+  const upcomingSongs = displayQueue.slice(currentIdx + 1);
 
   return (
     <div className="px-6 pb-12 pt-4">
       <div className="flex items-center justify-between mb-4">
-        <h3 className="font-bold text-white text-lg">Next in Queue</h3>
-        <button onClick={clearQueue} className="btn-icon text-white/40 hover:text-white" title="Clear queue">
-          <Trash2 size={18} />
+        <div className="flex items-center gap-2">
+          <ListMusic size={20} className="text-brand-400" />
+          <h3 className="font-bold text-white text-lg">Queue</h3>
+          <span className="text-xs text-white/40 font-normal">
+            ({upcomingSongs.length} upcoming)
+          </span>
+        </div>
+        <button
+          onClick={clearQueue}
+          className="btn-icon text-white/40 hover:text-white flex items-center gap-1 px-2 py-1 rounded-lg text-xs hover:bg-white/5 transition-colors"
+          title="Clear queue (keeps currently playing song)"
+        >
+          <Trash2 size={15} />
+          <span>Clear</span>
         </button>
       </div>
-      <div className="space-y-2">
-        {displayQueue.map((song, idx) => (
-          <div
-            key={`${song.id}-${idx}`}
-            ref={idx === queueIndex ? activeItemRef : null}
-            className={clsx(
-              'flex items-center gap-3 p-3 rounded-xl cursor-pointer transition-colors',
-              idx === queueIndex ? 'bg-brand-500/20 border border-brand-500/30' : 'bg-white/5 hover:bg-white/10'
-            )}
-            onClick={() => playAtIndex(idx)}
+
+      {/* Previous songs (collapsible) */}
+      {previousSongs.length > 0 && (
+        <div className="mb-4">
+          <button
+            onClick={() => setShowPrevious(!showPrevious)}
+            className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-white/5 hover:bg-white/8 text-xs text-white/60 font-medium transition-all"
           >
-            <img src={song.albumArt || './placeholder-art.svg'} alt={song.title} className="w-12 h-12 rounded-lg object-cover flex-shrink-0" />
-            <div className="flex-1 min-w-0">
-              <div className={clsx('text-sm font-medium truncate', idx === queueIndex ? 'text-brand-300' : 'text-white')}>{song.title}</div>
-              <div className="text-xs text-white/50 truncate">{song.artist}</div>
+            <div className="flex items-center gap-2">
+              <History size={14} className="text-white/40" />
+              <span>Previous Songs ({previousSongs.length})</span>
             </div>
-            <button onClick={(e) => { e.stopPropagation(); removeFromQueue(idx); }} className="p-2 text-white/30 hover:text-red-400">
-              <X size={16} />
-            </button>
+            <ChevronDown size={16} className={clsx('transition-transform duration-200', showPrevious && 'rotate-180')} />
+          </button>
+          <AnimatePresence>
+            {showPrevious && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                className="overflow-hidden space-y-1.5 pt-2"
+              >
+                {previousSongs.map((song, i) => (
+                  <div
+                    key={`prev-${song.id}-${i}`}
+                    className="flex items-center gap-3 p-2.5 rounded-xl bg-white/[0.03] hover:bg-white/8 text-white/50 hover:text-white cursor-pointer transition-colors"
+                    onClick={() => playAtIndex(i)}
+                  >
+                    <img src={song.albumArt || FALLBACK_ART} alt={song.title} className="w-9 h-9 rounded-lg object-cover opacity-60 flex-shrink-0" />
+                    <div className="flex-1 min-w-0">
+                      <div className="text-xs font-medium truncate">{decodeHtml(song.title)}</div>
+                      <div className="text-[11px] text-white/40 truncate">{decodeHtml(song.artist)}</div>
+                    </div>
+                  </div>
+                ))}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      )}
+
+      {/* Currently Playing song */}
+      {currentItem && (
+        <div className="mb-4">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-brand-400 mb-2 block">
+            Now Playing
+          </span>
+          <div className="flex items-center gap-3 p-3 rounded-xl bg-brand-500/15 border border-brand-500/30">
+            <div className="relative flex-shrink-0">
+              <img src={currentItem.albumArt || FALLBACK_ART} alt={currentItem.title} className="w-12 h-12 rounded-lg object-cover" />
+              <div className="absolute inset-0 flex items-center justify-center rounded-lg bg-black/40">
+                <div className="flex gap-0.5 items-end">
+                  {[1, 2, 3].map(i => (
+                    <div key={i} className="w-0.5 bg-brand-400 animate-bounce rounded-full" style={{ height: `${6 + i * 3}px`, animationDelay: `${i * 0.15}s` }} />
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="text-sm font-semibold text-brand-300 truncate">{decodeHtml(currentItem.title)}</div>
+              <div className="text-xs text-white/60 truncate">{decodeHtml(currentItem.artist)}</div>
+            </div>
           </div>
-        ))}
+        </div>
+      )}
+
+      {/* Next in Queue */}
+      <div>
+        <span className="text-[11px] font-bold uppercase tracking-wider text-white/40 mb-2 block">
+          Next in Queue
+        </span>
+        {upcomingSongs.length === 0 ? (
+          <div className="p-4 rounded-xl bg-white/[0.02] border border-white/5 text-center text-xs text-white/40">
+            No upcoming songs in queue
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            {upcomingSongs.map((song, i) => {
+              const actualIdx = currentIdx + 1 + i;
+              return (
+                <div
+                  key={`${song.id}-${actualIdx}`}
+                  className="flex items-center gap-3 p-2.5 rounded-xl bg-white/5 hover:bg-white/10 cursor-pointer transition-colors"
+                  onClick={() => playAtIndex(actualIdx)}
+                >
+                  <img src={song.albumArt || FALLBACK_ART} alt={song.title} className="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm font-medium text-white truncate">{decodeHtml(song.title)}</div>
+                    <div className="text-xs text-white/50 truncate">{decodeHtml(song.artist)}</div>
+                  </div>
+                  <button
+                    onClick={(e) => { e.stopPropagation(); removeFromQueue(actualIdx); }}
+                    className="p-2 text-white/30 hover:text-red-400 active:scale-95 transition-all"
+                    aria-label="Remove from queue"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -85,8 +184,15 @@ const MobileLyrics = ({ currentSong, currentTime }: { currentSong: any, currentT
     if (idx !== activeLine) {
       setActiveLine(idx);
       const el = lineRefs.current[idx];
-      if (el && containerRef.current) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const container = containerRef.current;
+      if (el && container && container.clientHeight > 0) {
+        const containerRect = container.getBoundingClientRect();
+        const elRect = el.getBoundingClientRect();
+        const targetScrollTop = container.scrollTop + (elRect.top - containerRect.top) - (container.clientHeight / 2) + (el.clientHeight / 2);
+        container.scrollTo({
+          top: targetScrollTop,
+          behavior: 'smooth'
+        });
       }
     }
   }, [currentTime, lyrics]);
@@ -95,7 +201,7 @@ const MobileLyrics = ({ currentSong, currentTime }: { currentSong: any, currentT
     <div className="relative w-full h-full flex flex-col rounded-3xl overflow-hidden shadow-2xl bg-surface-0/50">
       <div 
         className="absolute inset-0 bg-cover bg-center opacity-70 blur-md scale-110" 
-        style={{ backgroundImage: `url("${currentSong.albumArt || './placeholder-art.svg'}")` }} 
+        style={{ backgroundImage: `url("${currentSong.albumArt || FALLBACK_ART}")` }} 
       />
       <div className="absolute inset-0 bg-black/40" />
 
@@ -145,20 +251,42 @@ export function Player() {
     currentSong, isPlaying, currentTime, duration, volume, isMuted,
     shuffle, repeat, isLoading, isBuffering,
     togglePlay, playNext, playPrev, seek, setVolume, toggleMute,
-    toggleShuffle, cycleRepeat, toggleLyrics, toggleQueue, showLyrics, showQueue, setSongToAdd
+    toggleShuffle, cycleRepeat, toggleLyrics, toggleQueue, showLyrics, showQueue, setSongToAdd,
+    toggleCredits, showCredits, toggleInlineCredits, showInlineCredits, showFullPlayer, setShowFullPlayer
   } = usePlayerStore();
 
   const { toggleLike, isLiked } = useLibraryStore();
-  const [isDownloading, setIsDownloading] = useState(false);
-  const [isDownloaded, setIsDownloaded] = useState(false);
+  const {
+    downloadedIds,
+    isDownloading: isStoreDownloading,
+    currentSong: downloadingSong,
+    queue: downloadQueue,
+    progress: downloadProgress,
+    addToQueue: addDownloadQueue,
+  } = useDownloadStore();
+
+  const isCurrentDownloaded = currentSong ? downloadedIds.has(currentSong.id) : false;
+  const isCurrentActiveDownloading = currentSong ? (isStoreDownloading && downloadingSong?.id === currentSong.id) : false;
+  const isCurrentInDownloadQueue = currentSong ? downloadQueue.some(s => s.id === currentSong.id) : false;
+
+  const handleDownload = () => {
+    if (!currentSong || isCurrentDownloaded || isCurrentActiveDownloading || isCurrentInDownloadQueue) return;
+    addDownloadQueue(currentSong);
+  };
+
   const [showVolumeSlider, setShowVolumeSlider] = useState(false);
-  const [showFullPlayer, setShowFullPlayer] = useState(false);
 
   const progressRef = useRef<HTMLDivElement>(null);
   const fullProgressRef = useRef<HTMLDivElement>(null);
   const volumeRef = useRef<HTMLDivElement>(null);
 
   const liked = currentSong ? isLiked(currentSong.id) : false;
+  const {
+    isActive: isTimerActive,
+    remainingSeconds: timerRemaining,
+    stopAtEndOfTrack,
+    setShowTimerModal,
+  } = useTimerStore();
 
   const [isDraggingProgress, setIsDraggingProgress] = useState(false);
   const [dragProgressRatio, setDragProgressRatio] = useState(0);
@@ -209,26 +337,7 @@ export function Player() {
     }
   }, [isDraggingProgress, isDraggingVolume, dragProgressRatio, duration, seek]);
 
-  // Check download status whenever song changes
-  useEffect(() => {
-    setIsDownloaded(false);
-    if (!currentSong) return;
-    getDownloadStatus(currentSong.id).then(status => {
-      setIsDownloaded(!!status?.downloaded);
-    }).catch(() => {});
-  }, [currentSong?.id]);
 
-  const handleDownload = async () => {
-    if (!currentSong || isDownloading || isDownloaded) return;
-    setIsDownloading(true);
-    try {
-      if (currentSong.source === 'jiosaavn') await downloadJioSaavn(currentSong);
-      else await downloadYouTube(currentSong);
-      setIsDownloaded(true);
-    } finally {
-      setTimeout(() => setIsDownloading(false), 2000);
-    }
-  };
 
   useEffect(() => {
     if (showFullPlayer) {
@@ -296,8 +405,23 @@ export function Player() {
           <div className="flex items-center gap-3 flex-1 min-w-0">
             <div className="relative flex-shrink-0">
               <img
-                src={currentSong.albumArt || './placeholder-art.svg'}
+                src={currentSong.albumArt || FALLBACK_ART}
                 alt={currentSong.title}
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  const target = e.target as HTMLImageElement;
+                  const step = target.dataset.triedFallback || '0';
+                  if (step === '0' && currentSong?.id && !target.src.includes('i.ytimg.com')) {
+                    target.dataset.triedFallback = '1';
+                    target.src = `https://i.ytimg.com/vi/${currentSong.id}/hqdefault.jpg`;
+                  } else if (step === '1' && currentSong?.id && !target.src.includes('image-proxy')) {
+                    target.dataset.triedFallback = '2';
+                    target.src = `http://localhost:3001/api/ytmusic/image-proxy?url=${encodeURIComponent(currentSong.albumArt || '')}&id=${currentSong.id}`;
+                  } else {
+                    target.dataset.triedFallback = '3';
+                    target.src = FALLBACK_ART;
+                  }
+                }}
                 className={clsx(
                   'w-14 h-14 rounded-xl object-cover shadow-card',
                   isPlaying ? 'art-spinning' : 'art-spinning paused'
@@ -310,9 +434,9 @@ export function Player() {
                 </div>
               ) : null}
             </div>
-            <div className="min-w-0">
-              <div className="text-white font-semibold text-sm truncate">{currentSong.title}</div>
-              <div className="text-white/50 text-xs truncate">{currentSong.artist}</div>
+            <div className="min-w-0 max-w-[200px] xl:max-w-[280px]">
+              <MarqueeText text={currentSong.title} className="text-white font-semibold text-sm" />
+              <MarqueeText text={currentSong.artist} className="text-white/50 text-xs mt-0.5" />
             </div>
             <button
               onClick={() => currentSong && toggleLike(currentSong)}
@@ -407,19 +531,42 @@ export function Player() {
             {/* Download */}
             <button
               onClick={handleDownload}
-              disabled={isDownloading || isDownloaded}
+              disabled={isCurrentDownloaded || isCurrentActiveDownloading || isCurrentInDownloadQueue}
               className={clsx(
-                'btn-icon w-8 h-8',
-                isDownloaded ? 'text-green-400 cursor-default' : isDownloading ? 'text-brand-400 animate-pulse' : 'text-white/40'
+                'btn-icon w-8 h-8 relative',
+                isCurrentDownloaded
+                  ? 'text-green-400 cursor-default'
+                  : isCurrentActiveDownloading
+                  ? 'text-brand-400'
+                  : isCurrentInDownloadQueue
+                  ? 'text-brand-300'
+                  : 'text-white/40 hover:text-white'
               )}
-              title={isDownloaded ? 'Downloaded' : 'Download'}
+              title={
+                isCurrentDownloaded
+                  ? 'Downloaded'
+                  : isCurrentActiveDownloading
+                  ? `Downloading (${Math.round(downloadProgress)}%)`
+                  : isCurrentInDownloadQueue
+                  ? 'Queued for download'
+                  : 'Download'
+              }
             >
-              {isDownloaded ? <CheckCircle2 size={16} /> : <Download size={16} />}
+              {isCurrentDownloaded ? (
+                <CheckCircle2 size={16} />
+              ) : isCurrentActiveDownloading ? (
+                <Loader2 size={16} className="animate-spin text-brand-400" />
+              ) : (
+                <Download size={16} />
+              )}
             </button>
 
             {/* Lyrics */}
             <button
-              onClick={toggleLyrics}
+              onClick={() => {
+                toggleLyrics();
+                if (!showLyrics && showQueue) toggleQueue();
+              }}
               className={clsx('btn-icon w-8 h-8', showLyrics ? 'text-brand-400' : 'text-white/40')}
               title="Lyrics"
             >
@@ -428,11 +575,37 @@ export function Player() {
 
             {/* Queue */}
             <button
-              onClick={toggleQueue}
+              onClick={() => {
+                toggleQueue();
+                if (!showQueue && showLyrics) toggleLyrics();
+              }}
               className={clsx('btn-icon w-8 h-8', showQueue ? 'text-brand-400' : 'text-white/40')}
               title="Queue"
             >
               <ListMusic size={16} />
+            </button>
+
+            {/* Sleep Timer */}
+            <button
+              onClick={() => setShowTimerModal(true)}
+              className={clsx('btn-icon w-8 h-8 relative', isTimerActive ? 'text-brand-400' : 'text-white/40')}
+              title={isTimerActive ? `Timer: ${formatTimerDisplay(timerRemaining, stopAtEndOfTrack)}` : "Sleep Timer"}
+            >
+              <Timer size={16} />
+              {isTimerActive && (
+                <span className="absolute -top-1 -right-1 bg-brand-500 text-black text-[7px] font-black px-1 rounded-full leading-none shadow">
+                  {formatTimerBadge(timerRemaining, stopAtEndOfTrack)}
+                </span>
+              )}
+            </button>
+
+            {/* Credits */}
+            <button
+              onClick={() => toggleCredits()}
+              className={clsx('btn-icon w-8 h-8', showCredits ? 'text-brand-400' : 'text-white/40')}
+              title="Song Credits"
+            >
+              <Info size={16} />
             </button>
           </div>
         </div>
@@ -473,8 +646,23 @@ export function Player() {
           >
             <div className="relative flex-shrink-0">
               <img
-                src={currentSong.albumArt || './placeholder-art.svg'}
+                src={currentSong.albumArt || FALLBACK_ART}
                 alt={currentSong.title}
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  const target = e.target as HTMLImageElement;
+                  const step = target.dataset.triedFallback || '0';
+                  if (step === '0' && currentSong?.id && !target.src.includes('i.ytimg.com')) {
+                    target.dataset.triedFallback = '1';
+                    target.src = `https://i.ytimg.com/vi/${currentSong.id}/hqdefault.jpg`;
+                  } else if (step === '1' && currentSong?.id && !target.src.includes('image-proxy')) {
+                    target.dataset.triedFallback = '2';
+                    target.src = `http://localhost:3001/api/ytmusic/image-proxy?url=${encodeURIComponent(currentSong.albumArt || '')}&id=${currentSong.id}`;
+                  } else {
+                    target.dataset.triedFallback = '3';
+                    target.src = FALLBACK_ART;
+                  }
+                }}
                 className={clsx(
                   'w-12 h-12 rounded-xl object-cover shadow-lg',
                   isPlaying ? 'art-spinning' : 'art-spinning paused'
@@ -487,21 +675,21 @@ export function Player() {
                 </div>
               )}
             </div>
-            <div className="flex-1 min-w-0">
-              <div className="text-white font-semibold text-sm truncate leading-tight">{currentSong.title}</div>
-              <div className="text-white/50 text-xs truncate">{currentSong.artist}</div>
+            <div className="flex-1 min-w-0 overflow-hidden">
+              <MarqueeText text={currentSong.title} className="text-white font-semibold text-sm leading-tight" />
+              <MarqueeText text={currentSong.artist} className="text-white/50 text-xs mt-0.5" />
             </div>
           </button>
 
           {/* RIGHT: Action buttons — these do NOT open full player */}
           <div className="flex items-center gap-1 flex-shrink-0">
-            {/* Like */}
+            {/* Previous */}
             <button
-              onClick={() => currentSong && toggleLike(currentSong)}
-              className={clsx('mobile-icon-btn', liked ? 'text-red-400' : 'text-white/50')}
-              aria-label="Like"
+              onClick={playPrev}
+              className="mobile-icon-btn text-white/70"
+              aria-label="Previous"
             >
-              <Heart size={18} fill={liked ? 'currentColor' : 'none'} />
+              <SkipBack size={20} />
             </button>
 
             {/* Play/Pause */}
@@ -522,17 +710,13 @@ export function Player() {
               <SkipForward size={20} />
             </button>
 
-            {/* Download */}
+            {/* Like */}
             <button
-              onClick={handleDownload}
-              disabled={isDownloading || isDownloaded}
-              className={clsx(
-                'mobile-icon-btn',
-                isDownloaded ? 'text-green-400' : isDownloading ? 'text-brand-400 animate-pulse' : 'text-white/50'
-              )}
-              aria-label="Download"
+              onClick={() => currentSong && toggleLike(currentSong)}
+              className={clsx('mobile-icon-btn', liked ? 'text-red-400' : 'text-white/50')}
+              aria-label="Like"
             >
-              {isDownloaded ? <CheckCircle2 size={18} /> : <Download size={18} />}
+              <Heart size={18} fill={liked ? 'currentColor' : 'none'} />
             </button>
           </div>
         </div>
@@ -604,8 +788,23 @@ export function Player() {
                       className="w-full max-w-xs aspect-square"
                     >
                       <img
-                        src={currentSong.albumArt || './placeholder-art.svg'}
+                        src={currentSong.albumArt || FALLBACK_ART}
                         alt={currentSong.title}
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          const target = e.target as HTMLImageElement;
+                          const step = target.dataset.triedFallback || '0';
+                          if (step === '0' && currentSong?.id && !target.src.includes('i.ytimg.com')) {
+                            target.dataset.triedFallback = '1';
+                            target.src = `https://i.ytimg.com/vi/${currentSong.id}/hqdefault.jpg`;
+                          } else if (step === '1' && currentSong?.id && !target.src.includes('image-proxy')) {
+                            target.dataset.triedFallback = '2';
+                            target.src = `http://localhost:3001/api/ytmusic/image-proxy?url=${encodeURIComponent(currentSong.albumArt || '')}&id=${currentSong.id}`;
+                          } else {
+                            target.dataset.triedFallback = '3';
+                            target.src = FALLBACK_ART;
+                          }
+                        }}
                         className="w-full h-full rounded-3xl object-cover shadow-2xl"
                         style={{
                           boxShadow: '0 20px 80px rgba(0,0,0,0.8), 0 0 40px rgba(61,94,255,0.2)',
@@ -619,9 +818,9 @@ export function Player() {
               {/* Song Info + Like */}
               <div className="px-8 pb-4">
                 <div className="flex items-start justify-between gap-4">
-                  <div className="flex-1 min-w-0">
-                    <div className="text-white font-bold text-2xl truncate leading-tight">{currentSong.title}</div>
-                    <div className="text-white/50 text-base truncate mt-1">{currentSong.artist}</div>
+                  <div className="flex-1 min-w-0 overflow-hidden">
+                    <MarqueeText text={currentSong.title} className="text-white font-bold text-2xl leading-tight" speed={32} />
+                    <MarqueeText text={currentSong.artist} className="text-white/50 text-base mt-1" speed={28} />
                   </div>
                   <button
                     onClick={() => currentSong && toggleLike(currentSong)}
@@ -725,59 +924,107 @@ export function Player() {
               </div>
 
               {/* Secondary Controls */}
-              <div className="px-8 pb-8">
-                <div className="flex items-center justify-around bg-white/5 rounded-2xl border border-white/8 py-3">
+              <div
+                className="px-4 sm:px-8 pb-8"
+                style={{ paddingBottom: 'max(2rem, calc(env(safe-area-inset-bottom, 0px) + 2rem))' }}
+              >
+                <div className="flex items-center justify-between bg-white/5 rounded-2xl border border-white/8 py-2.5 px-2 gap-1">
                   {/* Lyrics */}
                   <button
-                    onClick={() => usePlayerStore.setState(s => ({ showLyrics: !s.showLyrics }))}
+                    onClick={toggleLyrics}
                     className={clsx(
-                      'flex flex-col items-center gap-1 px-4 py-2 rounded-xl active:scale-90 transition-transform',
+                      'flex flex-col items-center gap-1 py-1 px-0.5 rounded-xl active:scale-90 transition-transform flex-1 min-w-0 text-center',
                       showLyrics ? 'text-brand-400 bg-brand-500/10' : 'text-white/40 hover:bg-white/5'
                     )}
                     aria-label="Lyrics"
                   >
                     <Mic2 size={20} />
-                    <span className="text-[10px] font-medium">Lyrics</span>
+                    <span className="text-[10px] font-medium truncate max-w-full">Lyrics</span>
                   </button>
 
                   {/* Queue */}
                   <button
-                    onClick={() => usePlayerStore.setState(s => ({ showQueue: !s.showQueue }))}
+                    onClick={toggleQueue}
                     className={clsx(
-                      'flex flex-col items-center gap-1 px-4 py-2 rounded-xl active:scale-90 transition-transform',
+                      'flex flex-col items-center gap-1 py-1 px-0.5 rounded-xl active:scale-90 transition-transform flex-1 min-w-0 text-center',
                       showQueue ? 'text-brand-400 bg-brand-500/10' : 'text-white/40 hover:bg-white/5'
                     )}
                     aria-label="Queue"
                   >
                     <ListMusic size={20} />
-                    <span className="text-[10px] font-medium">Queue</span>
+                    <span className="text-[10px] font-medium truncate max-w-full">Queue</span>
+                  </button>
+
+                  {/* Timer */}
+                  <button
+                    onClick={() => setShowTimerModal(true)}
+                    className={clsx(
+                      'flex flex-col items-center gap-1 py-1 px-0.5 rounded-xl active:scale-90 transition-transform flex-1 min-w-0 text-center',
+                      isTimerActive ? 'text-brand-400 bg-brand-500/10' : 'text-white/40 hover:bg-white/5'
+                    )}
+                    aria-label="Sleep Timer"
+                  >
+                    <div className="relative flex items-center justify-center">
+                      <Timer size={20} className={isTimerActive ? 'text-brand-400 animate-pulse' : ''} />
+                      {isTimerActive && (
+                        <span className="absolute -top-1.5 -right-3.5 bg-brand-500 text-black font-extrabold text-[8px] px-1 py-0.5 rounded-full leading-none shadow min-w-[15px] text-center">
+                          {formatTimerBadge(timerRemaining, stopAtEndOfTrack)}
+                        </span>
+                      )}
+                    </div>
+                    <span className={clsx(
+                      'text-[10px] font-medium truncate max-w-full',
+                      isTimerActive && 'text-brand-300 font-bold font-mono tracking-tight'
+                    )}>
+                      {isTimerActive ? formatTimerDisplay(timerRemaining, stopAtEndOfTrack) : 'Timer'}
+                    </span>
                   </button>
 
                   {/* Download */}
                   <button
                     onClick={handleDownload}
-                    disabled={isDownloading || isDownloaded}
+                    disabled={isCurrentDownloaded || isCurrentActiveDownloading || isCurrentInDownloadQueue}
                     className={clsx(
-                      'flex flex-col items-center gap-1 px-4 py-2 rounded-xl active:scale-90 transition-transform',
-                      isDownloaded ? 'text-green-400' : isDownloading ? 'text-brand-400' : 'text-white/40'
+                      'flex flex-col items-center gap-1 py-1 px-0.5 rounded-xl active:scale-90 transition-transform flex-1 min-w-0 text-center',
+                      isCurrentDownloaded
+                        ? 'text-green-400'
+                        : isCurrentActiveDownloading
+                        ? 'text-brand-400'
+                        : isCurrentInDownloadQueue
+                        ? 'text-brand-300'
+                        : 'text-white/40 hover:bg-white/5'
                     )}
                     aria-label="Download"
                   >
-                    {isDownloaded ? <CheckCircle2 size={20} /> : <Download size={20} />}
-                    <span className="text-[10px] font-medium">{isDownloaded ? 'Saved' : isDownloading ? 'Saving…' : 'Download'}</span>
+                    {isCurrentDownloaded ? (
+                      <CheckCircle2 size={20} />
+                    ) : isCurrentActiveDownloading ? (
+                      <Loader2 size={20} className="animate-spin text-brand-400" />
+                    ) : (
+                      <Download size={20} />
+                    )}
+                    <span className="text-[10px] font-medium truncate max-w-full">
+                      {isCurrentDownloaded
+                        ? 'Saved'
+                        : isCurrentActiveDownloading
+                        ? `${Math.round(downloadProgress)}%`
+                        : isCurrentInDownloadQueue
+                        ? 'Queued'
+                        : 'Download'}
+                    </span>
                   </button>
 
-                  {/* Shuffle toggle (repeat of mini) */}
+                  {/* Credits */}
                   <button
-                    onClick={toggleShuffle}
+                    onClick={() => toggleInlineCredits()}
                     className={clsx(
-                      'flex flex-col items-center gap-1 px-4 py-2 rounded-xl active:scale-90 transition-transform',
-                      shuffle ? 'text-brand-400' : 'text-white/40'
+                      'flex flex-col items-center gap-1 py-1 px-0.5 rounded-xl active:scale-90 transition-transform flex-1 min-w-0 text-center',
+                      showInlineCredits ? 'text-brand-400 bg-brand-500/10' : 'text-white/40 hover:bg-white/5'
                     )}
-                    aria-label="Shuffle"
+                    aria-label="Credits"
                   >
-                    <Shuffle size={20} />
-                    <span className="text-[10px] font-medium">Shuffle</span>
+                    <Info size={20} />
+                    <span className="text-[10px] font-medium truncate max-w-full">Credits</span>
                   </button>
                 </div>
               </div>
@@ -795,10 +1042,27 @@ export function Player() {
                   </motion.div>
                 )}
               </AnimatePresence>
+
+              {/* Credits Section */}
+              <AnimatePresence>
+                {showInlineCredits && currentSong && (
+                  <motion.div
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: 'auto', opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.25, ease: 'easeOut' }}
+                    className="overflow-hidden"
+                  >
+                    <MobileCredits currentSong={currentSong} />
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           </motion.div>
         )}
       </AnimatePresence>
+
+      <SleepTimerModal />
     </>
   );
 }

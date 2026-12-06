@@ -1,3 +1,20 @@
+require('./intl-polyfill');
+
+// Ensure writable TMPDIR on Android (where /tmp does not exist or is not permitted)
+if (process.platform === 'android') {
+  try {
+    const os = require('os');
+    const path = require('path');
+    const fs = require('fs');
+    const cacheDir = path.join(__dirname, 'data', 'cache');
+    if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
+    process.env.TMPDIR = cacheDir;
+    process.env.TEMP = cacheDir;
+    process.env.TMP = cacheDir;
+    os.tmpdir = () => cacheDir;
+  } catch (e) {}
+}
+
 // Initialize bridge if running under Capacitor NodeJS
 try {
   const bridge = require('bridge');
@@ -45,29 +62,92 @@ const cors = require('cors');
 const morgan = require('morgan');
 const path = require('path');
 const fs = require('fs');
+const { isAllowedOrigin, resolveSafePathInDir } = require('./utils/security');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
+const ALLOWED_AUDIO_EXTS = new Set(['.m4a', '.mp3', '.mp4', '.aac', '.webm', '.ogg', '.wav']);
+
+// Security headers & Origin enforcement
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.setHeader('Vary', 'Origin, Sec-Fetch-Site, Sec-Fetch-Mode, Sec-Fetch-Dest');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+
+  const isEmbeddableMedia =
+    req.path.startsWith('/files/') ||
+    req.path.startsWith('/api/youtube/proxy') ||
+    req.path.startsWith('/api/youtube/pipe') ||
+    req.path.startsWith('/api/downloads/stream/') ||
+    req.path.startsWith('/api/ytmusic/image-proxy');
+
+  res.setHeader('Cross-Origin-Resource-Policy', isEmbeddableMedia ? 'cross-origin' : 'same-origin');
+
+  const origin = req.headers.origin;
+  if (origin && !isAllowedOrigin(origin)) {
+    return res.status(403).json({ error: 'Forbidden origin' });
+  }
+
+  // Block cross-site state-changing browser requests from external websites
+  const fetchSite = req.get('Sec-Fetch-Site');
+  if (
+    fetchSite === 'cross-site' &&
+    !origin?.startsWith('file://') &&
+    origin !== 'null' &&
+    !['GET', 'HEAD', 'OPTIONS'].includes(req.method)
+  ) {
+    return res.status(403).json({ error: 'Cross-site request blocked' });
+  }
+
+  next();
+});
 
 // Middleware
-app.use(cors()); // Allow all origins for the Android app and public frontend
-app.use(express.json({ limit: '50mb' }));
+app.use(cors({
+  origin: (origin, callback) => {
+    if (isAllowedOrigin(origin)) {
+      callback(null, true);
+    } else {
+      callback(new Error('Not allowed by CORS'));
+    }
+  },
+}));
+app.use(express.json({ limit: '5mb' }));
 app.use(morgan('dev'));
 
+// Serve public static assets (placeholder-art.svg, icons, etc.)
+const publicDir = path.join(__dirname, '../public');
+if (fs.existsSync(publicDir)) {
+  app.use(express.static(publicDir));
+}
+
 // Routes
+app.use('/api/search', require('./routes/search'));
 app.use('/api/jiosaavn', require('./routes/jiosaavn'));
 app.use('/api/youtube', require('./routes/youtube'));
+app.use('/api/ytmusic', require('./routes/ytmusic'));
 app.use('/api/lyrics', require('./routes/lyrics'));
 app.use('/api/library', require('./routes/library'));
 app.use('/api/downloads', require('./routes/downloads'));
 app.use('/api/spotify', require('./routes/spotify'));
 app.use('/api/settings', require('./routes/settings'));
+app.use('/api/credits', require('./routes/credits'));
 
-// Serve downloaded files dynamically
+// Serve downloaded files dynamically (path-traversal & extension restricted)
 const { getDownloadsDir } = require('./database');
 app.get('/files/:filename', (req, res) => {
-  const file = path.join(getDownloadsDir(), req.params.filename);
-  res.sendFile(file);
+  const filename = req.params.filename;
+  const ext = path.extname(filename || '').toLowerCase();
+  if (!ALLOWED_AUDIO_EXTS.has(ext)) {
+    return res.status(403).json({ error: 'Invalid file type' });
+  }
+  const safePath = resolveSafePathInDir(getDownloadsDir(), filename);
+  if (!safePath) {
+    return res.status(400).json({ error: 'Invalid filename' });
+  }
+  res.sendFile(safePath);
 });
 
 // Health check
@@ -75,12 +155,21 @@ app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
-// Start server
-app.listen(PORT, () => {
-  console.log(`\n🎵 Lucid Backend running on http://localhost:${PORT}`);
+// Start server bound strictly to loopback (localhost)
+const server = app.listen(PORT, '127.0.0.1', () => {
+  console.log(`\n🎵 Lucid Backend running on http://127.0.0.1:${PORT}`);
   console.log(`   JioSaavn API:  /api/jiosaavn`);
   console.log(`   YouTube API:   /api/youtube`);
+  console.log(`   YT Music API:  /api/ytmusic`);
   console.log(`   Lyrics API:    /api/lyrics`);
   console.log(`   Library API:   /api/library`);
   console.log(`   Downloads API: /api/downloads`);
+});
+
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.warn(`[Backend] Port ${PORT} already in use; reusing existing instance.`);
+  } else {
+    console.error('[Backend] Server listen error:', err);
+  }
 });

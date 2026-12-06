@@ -3,9 +3,10 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { getPlaylistSongs } from '@/api/library';
 import { SongCard, SkeletonCard } from '@/components/Cards';
-import { ArrowLeft, Play, Clock, Share2, Trash2, Download, Check, Edit2, Pin, PinOff } from 'lucide-react';
+import { ArrowLeft, Play, Clock, Share2, Trash2, Download, Check, Edit2, Pin, PinOff, Layers } from 'lucide-react';
 import { usePlayerStore } from '@/store/playerStore';
 import { useLibraryStore } from '@/store/libraryStore';
+import { MASTER_PLAYLIST_ID } from '@/lib/libraryDB';
 import { motion } from 'framer-motion';
 import { RenamePlaylistModal } from '@/components/RenamePlaylistModal';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -29,6 +30,7 @@ export function LocalPlaylistPage() {
 
   const playlist = data?.playlist;
   const songs = data?.songs;
+  const isMaster = playlist?.id === MASTER_PLAYLIST_ID;
 
   const handlePlayAll = () => {
     if (songs && songs.length > 0) {
@@ -104,7 +106,7 @@ export function LocalPlaylistPage() {
         {/* Background Blur */}
         <div 
           className="absolute inset-0 bg-cover bg-center opacity-20 blur-3xl saturate-150"
-          style={{ backgroundImage: `url(${playlist.cover_url || (coverImages.length > 0 ? coverImages[0] : './placeholder-art.svg')})` }}
+          style={{ backgroundImage: `url(${playlist.cover_url || (coverImages.length > 0 ? coverImages[0] : '/placeholder-art.svg')})` }}
         />
         
         <button 
@@ -118,17 +120,20 @@ export function LocalPlaylistPage() {
 
         <div className="flex flex-col md:flex-row gap-6 items-center md:items-end w-full pt-16 md:pt-0 text-center md:text-left relative z-10">
           <img 
-            src={playlist.cover_url || (coverImages.length > 0 ? coverImages[0] : './placeholder-art.svg')} 
+            src={playlist.cover_url || (coverImages.length > 0 ? coverImages[0] : '/placeholder-art.svg')} 
             alt={playlist.name} 
             className="w-40 h-40 md:w-52 md:h-52 rounded-xl shadow-2xl object-cover flex-shrink-0" 
           />
           <div className="flex-1">
-            <h4 className="text-xs font-bold text-white/70 uppercase tracking-widest mb-2">Playlist</h4>
+            <h4 className="text-xs font-bold text-white/70 uppercase tracking-widest mb-2 flex items-center gap-1.5">
+              {isMaster && <Layers size={12} className="text-brand-400" />}
+              {isMaster ? 'Master Playlist' : 'Playlist'}
+            </h4>
             <h1 className="text-3xl md:text-5xl font-display font-bold text-white mb-3 line-clamp-2">
               {playlist.name}
             </h1>
             <div className="flex items-center gap-3 text-white/60 text-sm justify-center md:justify-start">
-              <span className="text-white font-medium">Local Playlist</span>
+              <span className="text-white font-medium">{isMaster ? 'Auto-managed' : 'Local Playlist'}</span>
               {songs && (
                 <>
                   <span>•</span>
@@ -162,32 +167,28 @@ export function LocalPlaylistPage() {
                 </button>
                 <button
                   onClick={() => {
-                    songs?.forEach((s: any) => addToQueue(s));
-                    // Show a small notification toast/popup
-                    const el = document.createElement('div');
-                    el.className = 'fixed bottom-24 left-1/2 -translate-x-1/2 bg-brand-500 text-white px-4 py-2 rounded-full text-sm shadow-xl z-50 animate-in fade-in slide-in-from-bottom-5';
-                    el.innerHTML = `Downloading Playlist...`;
-                    document.body.appendChild(el);
-                    setTimeout(() => {
-                      el.classList.replace('animate-in', 'animate-out');
-                      el.classList.add('fade-out', 'slide-out-to-bottom-5');
-                      setTimeout(() => el.remove(), 300);
-                    }, 2000);
+                    if (songs?.length) {
+                      addToQueue(songs);
+                    }
                   }}
-                  disabled={isDownloading}
                   className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-white/10 text-white/70 hover:text-brand-400 transition-colors"
-                  title="Download All"
+                  title="Download All Songs"
                 >
-                  {isDownloading ? <div className="w-4 h-4 border-2 border-brand-400 border-t-transparent rounded-full animate-spin" /> : 
-                   <Download size={20} />}
+                  {isDownloading ? (
+                    <div className="w-4 h-4 border-2 border-brand-400 border-t-transparent rounded-full animate-spin" />
+                  ) : (
+                    <Download size={20} />
+                  )}
                 </button>
-                <button
-                  onClick={handleDeleteClick}
-                  className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-red-500/20 text-white/70 hover:text-red-400 transition-colors"
-                  title="Delete Playlist"
-                >
-                  <Trash2 size={20} />
-                </button>
+                {!isMaster && (
+                  <button
+                    onClick={handleDeleteClick}
+                    className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-red-500/20 text-white/70 hover:text-red-400 transition-colors"
+                    title="Delete Playlist"
+                  >
+                    <Trash2 size={20} />
+                  </button>
+                )}
               </div>
             </div>
           </div>

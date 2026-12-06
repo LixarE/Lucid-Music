@@ -1,6 +1,11 @@
 import { initializeApp } from "firebase/app";
 import { getAuth } from "firebase/auth";
-import { getFirestore, initializeFirestore } from "firebase/firestore";
+import { 
+  getFirestore, 
+  initializeFirestore, 
+  persistentLocalCache, 
+  persistentMultipleTabManager 
+} from "firebase/firestore";
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -17,10 +22,12 @@ export const auth = getAuth(app);
 let firestoreDb = null;
 try {
   firestoreDb = initializeFirestore(app, {
-    experimentalForceLongPolling: true
+    localCache: persistentLocalCache({
+      tabManager: persistentMultipleTabManager()
+    })
   });
 } catch (e) {
-  // Fallback if already initialized
+  // Fallback if already initialized or persistent cache not supported in environment
   firestoreDb = getFirestore(app);
 }
 export const db = firestoreDb;

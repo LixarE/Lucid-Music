@@ -1,7 +1,7 @@
 {
   "name": "lucid",
   "private": true,
-  "version": "1.5.0",
+  "version": "1.7.1",
   "description": "Lucid Desktop Application",
   "author": "Lixar",
   "type": "module",
@@ -19,12 +19,14 @@
     "appId": "com.lucid.desktop",
     "productName": "Lucid",
     "directories": {
-      "output": "dist_electron_v3"
+      "output": "dist_electron"
     },
     "files": [
       "dist/**/*",
       "electron/**/*",
       "backend/**/*",
+      "!backend/data/**/*",
+      "!backend/*-player-script.js",
       "public/**/*"
     ],
     "asarUnpack": [
@@ -33,12 +35,13 @@
     ],
     "win": {
       "target": "nsis",
-      "icon": "public/icon.png"
+      "icon": "public/icon.ico"
     }
   },
   "dependencies": {
-    "@capacitor/android": "8.4.1",
-    "@capacitor/core": "8.4.1",
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/core": "^8.6.3",
     "@capacitor/filesystem": "^8.1.2",
     "@capawesome-team/capacitor-android-foreground-service": "^8.1.0",
     "@capawesome/capacitor-nodejs": "^0.1.0",

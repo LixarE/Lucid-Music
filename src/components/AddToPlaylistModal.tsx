@@ -54,7 +54,7 @@ export function AddToPlaylistModal() {
 
           <div className="flex items-center gap-4 mb-6 p-3 bg-white/5 rounded-xl">
             <img 
-              src={songToAdd.albumArt || './placeholder-art.svg'} 
+              src={songToAdd.albumArt || '/placeholder-art.svg'} 
               alt={songToAdd.title} 
               className="w-12 h-12 rounded object-cover" 
             />

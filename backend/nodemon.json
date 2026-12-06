@@ -1,0 +1,15 @@
+{
+  "watch": [
+    "index.js",
+    "routes/",
+    "database.js",
+    "safe-cache.js"
+  ],
+  "ignore": [
+    "data/**",
+    "data/*",
+    "*.txt",
+    "node_modules/**"
+  ],
+  "ext": "js,json"
+}

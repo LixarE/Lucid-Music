@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Play, TrendingUp, Clock, Sparkles } from 'lucide-react';
+import { Play, TrendingUp, Clock, Sparkles, Tv2 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { getHomeData, getTrending } from '@/api/jiosaavn';
-import { getRecentlyPlayed, getRecentlyPlayedAlbums } from '@/api/library';
+import { getRecentlyPlayed, getRecentlyPlayedAlbums, getRecentlyPlayedChannels, type RecentChannel } from '@/api/library';
+import { searchYouTube } from '@/api/youtube';
 import { SongCard, AlbumCard, PlaylistCard, SkeletonCard } from '@/components/Cards';
 import { SettingsModal } from '@/components/SettingsModal';
 import { usePlayerStore } from '@/store/playerStore';
+import { useScrollRestoration } from '@/hooks/useScrollRestoration';
+import { decodeHtml } from '@/utils/text';
 import type { Song } from '@/api/jiosaavn';
 
 const container = {
@@ -29,10 +33,66 @@ function SectionHeader({ icon: Icon, title, subtitle }: { icon: any; title: stri
   );
 }
 
+function RecentChannelCard({ channel }: { channel: RecentChannel }) {
+  const navigate = useNavigate();
+  const [imgError, setImgError] = useState(false);
+
+  // Fallback search if channel has no image or image failed to load
+  const { data: searchedImage } = useQuery({
+    queryKey: ['yt-channel-avatar', channel.name],
+    queryFn: async () => {
+      try {
+        const res = await searchYouTube(channel.name);
+        const first = res.channels?.[0];
+        return first?.image || first?.thumbnail || first?.avatar || null;
+      } catch {
+        return null;
+      }
+    },
+    enabled: (!channel.image || imgError) && Boolean(channel.name),
+    staleTime: 60 * 60 * 1000,
+  });
+
+  const rawImage = !imgError && channel.image ? channel.image : (searchedImage || '');
+  let finalImage = rawImage;
+  if (typeof finalImage === 'string' && finalImage.startsWith('//')) {
+    finalImage = 'https:' + finalImage;
+  }
+  const displayImage = finalImage || '/placeholder-art.svg';
+
+  return (
+    <div
+      onClick={() => navigate(`/youtube/channel/${channel.id || channel.name}`)}
+      className="flex flex-col items-center gap-3 p-3.5 rounded-2xl bg-white/[0.03] border border-white/[0.06] hover:bg-white/[0.07] hover:border-red-500/30 cursor-pointer group sm:transition-all sm:duration-300 sm:hover:-translate-y-1"
+    >
+      <div className="relative w-20 h-20 sm:w-24 sm:h-24">
+        <img
+          src={displayImage}
+          alt={channel.name}
+          loading="lazy"
+          onError={() => setImgError(true)}
+          className="w-full h-full object-cover rounded-full border-2 border-white/10 group-hover:border-red-400/50 transition-all shadow-md bg-surface-2"
+        />
+        <div className="absolute inset-0 rounded-full bg-red-500/20 opacity-0 group-hover:opacity-100 transition-all" />
+      </div>
+      <div className="text-center w-full min-w-0">
+        <div className="text-sm font-semibold text-white truncate max-w-full group-hover:text-red-300 transition-colors">
+          {decodeHtml(channel.name)}
+        </div>
+        <div className="text-[11px] text-white/40 flex items-center justify-center gap-1 mt-0.5">
+          <Tv2 size={11} className="text-red-400/80" />
+          <span>Channel</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function HomePage() {
   const playSong = usePlayerStore(s => s.playSong);
   const [greeting, setGreeting] = useState('');
   const [showSettings, setShowSettings] = useState(false);
+  const scrollRef = useScrollRestoration('/home');
 
   useEffect(() => {
     const hour = new Date().getHours();
@@ -65,11 +125,18 @@ export function HomePage() {
     staleTime: 60 * 1000,
   });
 
+  const { data: recentChannels } = useQuery({
+    queryKey: ['recent-yt-channels'],
+    queryFn: () => getRecentlyPlayedChannels(10),
+    staleTime: 30 * 1000,
+  });
+
   const charts: any[] = homeData?.charts || trending?.charts || [];
   const modules = homeData?.modules || {};
 
   return (
     <motion.div
+      ref={scrollRef}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       className="h-full overflow-y-auto no-scrollbar"
@@ -148,6 +215,28 @@ export function HomePage() {
                     ...album,
                     image: album.coverArt || album.image
                   }} />
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Recently Played YouTube Channels */}
+        {recentChannels && recentChannels.length > 0 && (
+          <section className="mb-10 page-section">
+            <div className="flex items-center gap-3 mb-5">
+              <div className="w-8 h-8 rounded-xl bg-red-500/20 flex items-center justify-center">
+                <Tv2 size={16} className="text-red-400" />
+              </div>
+              <div>
+                <h2 className="section-title mb-0">Recent Channels</h2>
+                <p className="text-white/30 text-xs">YouTube channels you recently tuned into</p>
+              </div>
+            </div>
+            <div className="flex flex-row overflow-x-auto no-scrollbar sm:grid sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-4 pb-4 -mx-6 px-6 sm:mx-0 sm:px-0 sm:pb-0">
+              {recentChannels.map((channel: any) => (
+                <div key={channel.id || channel.name} className="min-w-[36vw] sm:min-w-0 flex-shrink-0">
+                  <RecentChannelCard channel={channel} />
                 </div>
               ))}
             </div>

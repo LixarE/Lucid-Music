@@ -20,6 +20,7 @@ function createWindow() {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
+      sandbox: true,
       preload: path.join(__dirname, 'preload.js')
     },
     autoHideMenuBar: true,
@@ -27,7 +28,21 @@ function createWindow() {
     title: 'Lucid'
   });
 
-  mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
+  const indexFile = path.join(__dirname, '../dist/index.html');
+  mainWindow.loadFile(indexFile);
+
+  // Prevent navigation to external/untrusted URLs or popup windows
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event, navigationUrl) => {
+    try {
+      const target = new URL(navigationUrl);
+      if (target.protocol !== 'file:') {
+        event.preventDefault();
+      }
+    } catch {
+      event.preventDefault();
+    }
+  });
 
   mainWindow.on('closed', function () {
     mainWindow = null;
@@ -52,7 +67,8 @@ function startBackend() {
     stdio: 'inherit',
     env: {
       ...process.env,
-      PORT: '3001' 
+      PORT: '3001',
+      ELECTRON_RUN_AS_NODE: '1' 
     }
   });
 
@@ -61,12 +77,65 @@ function startBackend() {
   });
 }
 
+const ALLOWED_MEDIA_EXTS = new Set(['.m4a', '.mp3', '.mp4', '.aac', '.webm', '.ogg', '.wav', '.json']);
+const ALLOWED_ENCODINGS = new Set(['utf8', 'base64']);
+
+function isUnderDir(targetResolved, parentDir) {
+  if (!parentDir) return false;
+  const resolvedParent = path.resolve(parentDir).toLowerCase();
+  const targetLower = targetResolved.toLowerCase();
+  return targetLower === resolvedParent || targetLower.startsWith(resolvedParent + path.sep);
+}
+
+function isSafeLocalPath(targetPath, { isFile = false } = {}) {
+  if (!targetPath || typeof targetPath !== 'string' || targetPath.includes('\0')) return null;
+  if (targetPath.split(/[\\/]/).includes('..')) return null;
+  if (!path.isAbsolute(targetPath)) return null;
+
+  const resolved = path.resolve(targetPath);
+  const home = os.homedir();
+  if (resolved === path.parse(resolved).root) return null;
+  if (resolved.toLowerCase() === path.resolve(home).toLowerCase()) return null;
+
+  const restrictedDirs = [
+    process.env.WINDIR,
+    process.env.SystemRoot,
+    process.env.ProgramFiles,
+    process.env['ProgramFiles(x86)'],
+    process.env.ProgramData,
+    path.join(home, 'AppData'),
+    path.join(home, '.ssh'),
+    path.join(home, '.gnupg'),
+    path.join(home, '.aws'),
+    path.join(home, '.gemini'),
+    '/etc',
+    '/usr',
+    '/bin',
+    '/sbin',
+    '/System',
+  ];
+  if (restrictedDirs.some((dir) => isUnderDir(resolved, dir))) return null;
+
+  // Protect application source / bundle directory
+  const appRoot = path.resolve(__dirname, '..');
+  if (isUnderDir(resolved, appRoot)) return null;
+
+  if (isFile) {
+    const ext = path.extname(resolved).toLowerCase();
+    if (!ALLOWED_MEDIA_EXTS.has(ext)) return null;
+  }
+
+  return resolved;
+}
+
 app.whenReady().then(() => {
-  // IPC Handlers for local file system
+  // Restricted asynchronous IPC Handlers for offline media files only
   ipcMain.handle('fs:readDir', async (_, dirPath) => {
     try {
-      if (!fs.existsSync(dirPath)) fs.mkdirSync(dirPath, { recursive: true });
-      return fs.readdirSync(dirPath);
+      const safeDir = isSafeLocalPath(dirPath, { isFile: false });
+      if (!safeDir) return [];
+      await fs.promises.mkdir(safeDir, { recursive: true });
+      return await fs.promises.readdir(safeDir);
     } catch (e) {
       console.error('fs:readDir error', e);
       return [];
@@ -75,19 +144,24 @@ app.whenReady().then(() => {
 
   ipcMain.handle('fs:readFile', async (_, filePath) => {
     try {
-      if (!fs.existsSync(filePath)) return null;
-      return fs.readFileSync(filePath, 'utf8');
+      const safeFile = isSafeLocalPath(filePath, { isFile: true });
+      if (!safeFile) return null;
+      const realParent = await fs.promises.realpath(path.dirname(safeFile));
+      if (!isSafeLocalPath(realParent, { isFile: false })) return null;
+      return await fs.promises.readFile(safeFile, 'utf8');
     } catch (e) {
-      console.error('fs:readFile error', e);
       return null;
     }
   });
 
   ipcMain.handle('fs:writeFile', async (_, filePath, data, encoding = 'utf8') => {
     try {
-      const dir = path.dirname(filePath);
-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(filePath, data, encoding);
+      if (!ALLOWED_ENCODINGS.has(encoding) || typeof data !== 'string') return false;
+      const safeFile = isSafeLocalPath(filePath, { isFile: true });
+      if (!safeFile) return false;
+      const dir = path.dirname(safeFile);
+      await fs.promises.mkdir(dir, { recursive: true });
+      await fs.promises.writeFile(safeFile, data, encoding);
       return true;
     } catch (e) {
       console.error('fs:writeFile error', e);
@@ -97,10 +171,11 @@ app.whenReady().then(() => {
 
   ipcMain.handle('fs:deleteFile', async (_, filePath) => {
     try {
-      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      const safeFile = isSafeLocalPath(filePath, { isFile: true });
+      if (!safeFile) return false;
+      await fs.promises.unlink(safeFile);
       return true;
     } catch (e) {
-      console.error('fs:deleteFile error', e);
       return false;
     }
   });

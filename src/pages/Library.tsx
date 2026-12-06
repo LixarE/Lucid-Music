@@ -1,14 +1,16 @@
-import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Plus, Heart, Disc, Users, ListMusic, Trash2, X, Check, Edit3, Pin, PinOff, Download } from 'lucide-react';
+import { Plus, Heart, Disc, Users, ListMusic, Trash2, X, Check, Edit3, Pin, PinOff, Download, Layers } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { getPlaylistSongs } from '@/api/library';
 import { useLibraryStore } from '@/store/libraryStore';
+import { MASTER_PLAYLIST_ID } from '@/lib/libraryDB';
 import { SongCard, AlbumCard, ArtistCard, PlaylistCard } from '@/components/Cards';
 import { ImportPlaylistModal } from '@/components/ImportPlaylistModal';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { usePlayerStore } from '@/store/playerStore';
+import { useScrollRestoration } from '@/hooks/useScrollRestoration';
 import { clsx } from 'clsx';
 import type { Song } from '@/api/jiosaavn';
 
@@ -93,13 +95,16 @@ export function LibraryPage() {
   }, [playlists]);
 
   useEffect(() => {
-    loadLibrary();
-  }, [loadLibrary]);
+    if (!isLoaded) {
+      loadLibrary();
+    }
+  }, [isLoaded, loadLibrary]);
 
   const handleLikedPlay = (song: Song) => playSong(song, likedSongs);
+  const scrollRef = useScrollRestoration('/library');
 
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="h-full overflow-y-auto no-scrollbar">
+    <motion.div ref={scrollRef} initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="h-full overflow-y-auto no-scrollbar">
       <div className="p-6 pb-8 max-w-5xl mx-auto">
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
@@ -143,7 +148,7 @@ export function LibraryPage() {
         {/* Playlists Tab */}
         {activeTab === 'playlists' && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-            {playlists.length === 0 ? (
+            {playlists.filter(p => p.id !== MASTER_PLAYLIST_ID).length === 0 && playlists.length === 0 ? (
               <div className="text-center py-16 text-white/30">
                 <ListMusic size={48} className="mx-auto mb-4 opacity-30" />
                 <p>No playlists yet</p>

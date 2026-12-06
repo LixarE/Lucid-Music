@@ -8,13 +8,14 @@ import { usePlayerStore } from '@/store/playerStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useDownloadStore } from '@/store/downloadStore';
 import { motion } from 'framer-motion';
+import { decodeHtml } from '@/utils/text';
 
 export function AlbumPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const playSong = usePlayerStore(s => s.playSong);
   const { isAlbumSaved, saveAlbumAction, unsaveAlbumAction } = useLibraryStore();
-  const { isDownloading, addToQueue } = useDownloadStore();
+  const { addToQueue, downloadedIds, currentSong: downloadingSong, queue: downloadQueue, isDownloading } = useDownloadStore();
   const isSaved = id ? isAlbumSaved(id) : false;
 
   const { data: album, isLoading } = useQuery({
@@ -44,13 +45,18 @@ export function AlbumPage() {
 
   if (!album) return null;
 
+  const artistName = decodeHtml(album.artist || album.songs?.[0]?.artist || '');
+  const songs = album.songs || [];
+  const allDownloaded = songs.length > 0 && songs.every(s => downloadedIds.has(s.id));
+  const isAlbumDownloading = isDownloading && songs.some(s => downloadingSong?.id === s.id || downloadQueue.some(q => q.id === s.id));
+
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="h-full overflow-y-auto pb-24 no-scrollbar">
       {/* Header */}
       <div className="relative min-h-[24rem] md:min-h-[20rem] flex flex-col justify-end p-6 bg-gradient-to-t from-surface-0 to-transparent pt-24">
         <div 
           className="absolute inset-0 z-[-1] opacity-20 bg-cover bg-center blur-2xl" 
-          style={{ backgroundImage: `url("${album.coverArt || './placeholder-art.svg'}")` }} 
+          style={{ backgroundImage: `url("${album.coverArt || '/placeholder-art.svg'}")` }} 
         />
         
         <button 
@@ -62,20 +68,20 @@ export function AlbumPage() {
 
         <div className="flex flex-col md:flex-row gap-6 items-center md:items-end w-full text-center md:text-left z-10 relative">
           <img 
-            src={album.coverArt || './placeholder-art.svg'} 
+            src={album.coverArt || '/placeholder-art.svg'} 
             alt={album.name} 
             className="w-40 h-40 md:w-52 md:h-52 rounded-xl shadow-2xl object-cover" 
           />
           <div className="flex-1">
             <h4 className="text-xs font-bold text-white/70 uppercase tracking-widest mb-2">Album</h4>
             <h1 className="text-3xl md:text-5xl font-display font-bold text-white mb-3 line-clamp-2">
-              {album.name}
+              {decodeHtml(album.name)}
             </h1>
             <div className="flex items-center gap-3 text-white/60 text-sm justify-center md:justify-start">
-              <span className="text-white font-medium">{album.artist}</span>
+              {artistName && <span className="text-white font-medium">{artistName}</span>}
               {album.songs && (
                 <>
-                  <span>•</span>
+                  {artistName && <span>•</span>}
                   <span>{album.songs.length} songs</span>
                 </>
               )}
@@ -95,7 +101,7 @@ export function AlbumPage() {
                     if (isSaved) {
                       await unsaveAlbumAction(album.id);
                     } else {
-                      await saveAlbumAction(album);
+                      await saveAlbumAction({ ...album, artist: artistName });
                     }
                   }}
                   className={`w-10 h-10 flex items-center justify-center rounded-full hover:bg-white/10 transition-colors ${
@@ -107,24 +113,23 @@ export function AlbumPage() {
                 </button>
                 <button
                   onClick={() => {
-                    album.songs?.forEach(s => addToQueue(s));
-                    // Show a small notification toast/popup
-                    const el = document.createElement('div');
-                    el.className = 'fixed bottom-24 left-1/2 -translate-x-1/2 bg-brand-500 text-white px-4 py-2 rounded-full text-sm shadow-xl z-50 animate-in fade-in slide-in-from-bottom-5';
-                    el.innerHTML = `Downloading Album...`;
-                    document.body.appendChild(el);
-                    setTimeout(() => {
-                      el.classList.replace('animate-in', 'animate-out');
-                      el.classList.add('fade-out', 'slide-out-to-bottom-5');
-                      setTimeout(() => el.remove(), 300);
-                    }, 2000);
+                    if (songs.length && !allDownloaded) {
+                      addToQueue(songs);
+                    }
                   }}
-                  disabled={isDownloading}
-                  className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-white/10 text-white/70 hover:text-brand-400 transition-colors"
-                  title="Download All"
+                  disabled={allDownloaded}
+                  className={`w-10 h-10 flex items-center justify-center rounded-full hover:bg-white/10 transition-colors ${
+                    allDownloaded ? 'text-brand-400 cursor-default' : 'text-white/70 hover:text-brand-400'
+                  }`}
+                  title={allDownloaded ? 'All Songs Downloaded' : 'Download All Songs'}
                 >
-                  {isDownloading ? <div className="w-4 h-4 border-2 border-brand-400 border-t-transparent rounded-full animate-spin" /> : 
-                   <Download size={20} />}
+                  {isAlbumDownloading ? (
+                    <div className="w-4 h-4 border-2 border-brand-400 border-t-transparent rounded-full animate-spin" />
+                  ) : allDownloaded ? (
+                    <Check size={20} />
+                  ) : (
+                    <Download size={20} />
+                  )}
                 </button>
               </div>
             </div>

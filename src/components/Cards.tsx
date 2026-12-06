@@ -8,6 +8,8 @@ import { usePlayerStore } from '@/store/playerStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { downloadJioSaavn, downloadYouTube } from '@/api/downloads';
 import { MediaContextMenu } from './MediaContextMenu';
+import { decodeHtml } from '@/utils/text';
+import { FALLBACK_ART } from '@/lib/imageUtils';
 
 interface SongCardProps {
   song: Song;
@@ -44,7 +46,7 @@ export const SongCard = memo(function SongCard({ song, queue, index, showIndex =
       // Plain div + CSS hover — same visual as motion.div whileHover={{ scale:1.01 }}
       // but without a JS event listener per row (critical for 100+ song lists)
       <div
-        className={clsx('song-row group transition-transform duration-150 hover:scale-[1.005]', isActive && 'active')}
+        className={clsx('song-row group sm:transition-transform sm:duration-150 sm:hover:scale-[1.005]', isActive && 'active')}
         onClick={handlePlay}
       >
         {showIndex && (
@@ -60,16 +62,31 @@ export const SongCard = memo(function SongCard({ song, queue, index, showIndex =
           </div>
         )}
         <img
-          src={song.albumArt || './placeholder-art.svg'}
+          src={song.albumArt || FALLBACK_ART}
           alt={song.title}
           loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={(e) => {
+            const target = e.target as HTMLImageElement;
+            const step = target.dataset.triedFallback || '0';
+            if (step === '0' && song.id && !target.src.includes('i.ytimg.com')) {
+              target.dataset.triedFallback = '1';
+              target.src = `https://i.ytimg.com/vi/${song.id}/hqdefault.jpg`;
+            } else if (step === '1' && song.id && !target.src.includes('image-proxy')) {
+              target.dataset.triedFallback = '2';
+              target.src = `http://localhost:3001/api/ytmusic/image-proxy?url=${encodeURIComponent(song.albumArt || '')}&id=${song.id}`;
+            } else {
+              target.dataset.triedFallback = '3';
+              target.src = FALLBACK_ART;
+            }
+          }}
           className="w-10 h-10 rounded-lg object-cover flex-shrink-0"
         />
         <div className="flex-1 min-w-0">
           <div className={clsx('text-sm font-medium truncate', isActive ? 'text-brand-300' : 'text-white')}>
-            {song.title}
+            {decodeHtml(song.title)}
           </div>
-          <div className="text-xs text-white/40 truncate">{song.artist}</div>
+          <div className="text-xs text-white/40 truncate">{decodeHtml(song.artist)}</div>
         </div>
         <div className="flex items-center gap-1">
           <MediaContextMenu 
@@ -85,20 +102,35 @@ export const SongCard = memo(function SongCard({ song, queue, index, showIndex =
 
   return (
     <div
-      className="glass-card p-3 cursor-pointer group transition-transform duration-300 hover:-translate-y-1"
+      className="glass-card p-3 cursor-pointer group sm:transition-transform sm:duration-300 sm:hover:-translate-y-1"
       onClick={handlePlay}
     >
       <div className="relative mb-3">
         <img
-          src={song.albumArt || './placeholder-art.svg'}
+          src={song.albumArt || FALLBACK_ART}
           alt={song.title}
           loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={(e) => {
+            const target = e.target as HTMLImageElement;
+            const step = target.dataset.triedFallback || '0';
+            if (step === '0' && song.id && !target.src.includes('i.ytimg.com')) {
+              target.dataset.triedFallback = '1';
+              target.src = `https://i.ytimg.com/vi/${song.id}/hqdefault.jpg`;
+            } else if (step === '1' && song.id && !target.src.includes('image-proxy')) {
+              target.dataset.triedFallback = '2';
+              target.src = `http://localhost:3001/api/ytmusic/image-proxy?url=${encodeURIComponent(song.albumArt || '')}&id=${song.id}`;
+            } else {
+              target.dataset.triedFallback = '3';
+              target.src = FALLBACK_ART;
+            }
+          }}
           className="w-full aspect-square object-cover rounded-xl"
         />
         <div className="absolute inset-0 flex items-end justify-end p-2 opacity-0 group-hover:opacity-100 transition-all gap-2">
           <div className="w-10 h-10 rounded-full bg-black/50 backdrop-blur-md flex items-center justify-center shadow-glow-sm hover:scale-105 transition-transform text-white">
             <MediaContextMenu 
-              song={song}
+              song={song} 
               onAddToPlaylist={() => {
                 if (onAddToPlaylist) onAddToPlaylist(song);
                 else setSongToAdd(song);
@@ -121,8 +153,8 @@ export const SongCard = memo(function SongCard({ song, queue, index, showIndex =
           </div>
         )}
       </div>
-      <div className="text-sm font-semibold text-white truncate mb-0.5">{song.title}</div>
-      <div className="text-xs text-white/40 truncate">{song.artist}</div>
+      <div className="text-sm font-semibold text-white truncate mb-0.5">{decodeHtml(song.title)}</div>
+      <div className="text-xs text-white/40 truncate">{decodeHtml(song.artist)}</div>
     </div>
   );
 });
@@ -135,19 +167,24 @@ interface AlbumCardProps {
 
 export function AlbumCard({ album, onClick }: AlbumCardProps) {
   const navigate = useNavigate();
+  const targetRoute = album._route || ((album.source === 'ytmusic' || album.id?.startsWith('MPREb_') || album.id?.startsWith('OLAK5uy_')) ? `/ytmusic/album/${album.id}` : `/album/${album.id}`);
   return (
-    <div className="glass-card p-3 cursor-pointer group transition-transform duration-300 hover:-translate-y-1" onClick={onClick || (() => navigate(`/album/${album.id}`))}>
+    <div className="glass-card p-3 cursor-pointer group sm:transition-transform sm:duration-300 sm:hover:-translate-y-1" onClick={onClick || (() => navigate(targetRoute))}>
       <div className="relative mb-3">
         <img
-          src={album.coverArt || album.cover_url || (typeof album.image === 'string' ? album.image : album.image?.[2]?.url) || './placeholder-art.svg'}
+          src={album.coverArt || album.cover_url || (typeof album.image === 'string' ? album.image : album.image?.[2]?.url) || FALLBACK_ART}
           alt={album.name}
           loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={(e) => {
+            (e.target as HTMLImageElement).src = FALLBACK_ART;
+          }}
           className="w-full aspect-square object-cover rounded-xl"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-black/40 to-transparent rounded-xl opacity-0 group-hover:opacity-100 transition-all" />
       </div>
-      <div className="text-sm font-semibold text-white truncate">{album.name || album.title}</div>
-      <div className="text-xs text-white/40 truncate">{album.artist || album.subtitle || album.artists?.primary?.[0]?.name}</div>
+      <div className="text-sm font-semibold text-white truncate">{decodeHtml(album.name || album.title)}</div>
+      <div className="text-xs text-white/40 truncate">{decodeHtml(album.artist || album.subtitle || album.artists?.primary?.[0]?.name)}</div>
     </div>
   );
 }
@@ -160,21 +197,38 @@ interface ArtistCardProps {
 
 export function ArtistCard({ artist, onClick }: ArtistCardProps) {
   const navigate = useNavigate();
-  const imgUrl = (typeof artist.image === 'string' ? artist.image : artist.image_url) || artist.profile_picture?.[2]?.url || './placeholder-art.svg';
+  let rawImg = 
+    (typeof artist.image === 'string' ? artist.image : (Array.isArray(artist.image) ? (artist.image[artist.image.length - 1]?.url || artist.image[0]?.url) : artist.image?.url)) ||
+    (typeof artist.thumbnail === 'string' ? artist.thumbnail : (Array.isArray(artist.thumbnail) ? (artist.thumbnail[artist.thumbnail.length - 1]?.url || artist.thumbnail[0]?.url) : artist.thumbnail?.url)) ||
+    (typeof artist.avatar === 'string' ? artist.avatar : (Array.isArray(artist.avatar) ? (artist.avatar[artist.avatar.length - 1]?.url || artist.avatar[0]?.url) : artist.avatar?.url)) ||
+    artist.image_url ||
+    artist.profile_picture?.[2]?.url ||
+    artist.profile_picture?.[0]?.url ||
+    '';
+  if (typeof rawImg === 'string' && rawImg.startsWith('//')) {
+    rawImg = 'https:' + rawImg;
+  }
+  const imgUrl = rawImg || FALLBACK_ART;
+  const targetRoute = artist._route || (artist.type === 'channel' || artist.source === 'youtube' ? `/youtube/channel/${artist.id}` : (artist.source === 'ytmusic' || (artist.id?.startsWith('UC') && artist.type !== 'channel')) ? `/ytmusic/artist/${artist.id}` : `/artist/${artist.id}`);
+
   return (
-    <div className="flex flex-col items-center gap-3 p-4 cursor-pointer group transition-transform duration-300 hover:-translate-y-1" onClick={onClick || (() => navigate(artist.type === 'channel' || artist.source === 'youtube' ? `/youtube/channel/${artist.id}` : `/artist/${artist.id}`))}>
+    <div className="flex flex-col items-center gap-3 p-4 cursor-pointer group sm:transition-transform sm:duration-300 sm:hover:-translate-y-1" onClick={onClick || (() => navigate(targetRoute))}>
       <div className="relative w-24 h-24">
         <img
           src={imgUrl}
-          alt={artist.name}
+          alt={artist.name || artist.title || 'Channel'}
           loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={(e) => {
+            (e.target as HTMLImageElement).src = FALLBACK_ART;
+          }}
           className="w-full h-full object-cover rounded-full border-2 border-white/10 group-hover:border-brand-400/50 transition-all"
         />
         <div className="absolute inset-0 rounded-full bg-brand-500/20 opacity-0 group-hover:opacity-100 transition-all" />
       </div>
       <div className="text-center">
-        <div className="text-sm font-semibold text-white truncate max-w-[100px]">{artist.name || artist.title}</div>
-        <div className="text-xs text-white/40">{artist.type === 'channel' || artist.source === 'youtube' ? 'Channel' : 'Artist'}</div>
+        <div className="text-sm font-semibold text-white truncate max-w-[100px]">{decodeHtml(artist.name || artist.title)}</div>
+        <div className="text-xs text-white/40">{artist.type === 'channel' || artist.source === 'youtube' ? 'Channel' : artist.source === 'ytmusic' ? 'YT Music' : 'Artist'}</div>
       </div>
     </div>
   );
@@ -188,17 +242,34 @@ interface PlaylistCardProps {
 
 export function PlaylistCard({ playlist, onClick }: PlaylistCardProps) {
   const navigate = useNavigate();
+  let rawImg = 
+    playlist.cover_url || 
+    playlist.coverArt || 
+    (typeof playlist.image === 'string' ? playlist.image : (Array.isArray(playlist.image) ? (playlist.image[playlist.image.length - 1]?.url || playlist.image[0]?.url) : playlist.image?.url)) ||
+    (typeof playlist.thumbnail === 'string' ? playlist.thumbnail : playlist.thumbnail?.[0]?.url) ||
+    (playlist.images && playlist.images[0]) || 
+    '';
+  if (typeof rawImg === 'string' && rawImg.startsWith('//')) {
+    rawImg = 'https:' + rawImg;
+  }
+  const imgUrl = rawImg || FALLBACK_ART;
+  const targetRoute = playlist._route || (playlist.source === 'ytmusic' ? `/ytmusic/playlist/${playlist.id}` : playlist.source === 'youtube' ? `/youtube/playlist/${playlist.id}` : `/playlist/${playlist.id}`);
+
   return (
-    <div className="glass-card p-3 cursor-pointer group transition-transform duration-300 hover:-translate-y-1" onClick={onClick || (() => navigate(playlist.source === 'youtube' ? `/youtube/playlist/${playlist.id}` : `/playlist/${playlist.id}`))}>
+    <div className="glass-card p-3 cursor-pointer group sm:transition-transform sm:duration-300 sm:hover:-translate-y-1" onClick={onClick || (() => navigate(targetRoute))}>
       <div className="relative mb-3">
         <img
-          src={playlist.cover_url || playlist.coverArt || (typeof playlist.image === 'string' ? playlist.image : playlist.image?.[2]?.url) || (playlist.images && playlist.images[0]) || './placeholder-art.svg'}
+          src={imgUrl}
           alt={playlist.title || playlist.name}
           loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={(e) => {
+            (e.target as HTMLImageElement).src = FALLBACK_ART;
+          }}
           className="w-full aspect-square object-cover rounded-xl shadow-card"
         />
       </div>
-      <div className="text-sm font-semibold text-white truncate">{playlist.title || playlist.name}</div>
+      <div className="text-sm font-semibold text-white truncate">{decodeHtml(playlist.title || playlist.name)}</div>
       <div className="text-xs text-white/40">
         {playlist.songCount || playlist.songs?.length || '0'} songs
       </div>

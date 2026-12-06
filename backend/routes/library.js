@@ -1,6 +1,7 @@
 const express = require('express');
 const { db } = require('../database');
 const { v4: uuidv4 } = require('uuid');
+const { stripProtoPollutionKeys } = require('../utils/security');
 const router = express.Router();
 
 // ─── LIKED SONGS ──────────────────────────────────────────────────────────────
@@ -16,7 +17,8 @@ router.get('/liked', (req, res) => {
 
 router.post('/liked', (req, res) => {
   try {
-    const song = req.body;
+    const song = stripProtoPollutionKeys(req.body);
+    if (!song.id) return res.status(400).json({ error: 'song.id required' });
     const liked = db.data.liked_songs;
     const idx = liked.findIndex(s => s.id === song.id);
     const entry = { ...song, liked_at: Math.floor(Date.now() / 1000) };
@@ -140,10 +142,16 @@ router.post('/playlists/:id/songs', (req, res) => {
     // Remove if exists, then re-add
     db.data.playlist_songs = db.data.playlist_songs.filter(s => !(s.playlist_id === req.params.id && s.song_id === song.id));
     db.data.playlist_songs.push({
-      playlist_id: req.params.id, song_id: song.id, source: song.source,
-      title: song.title, artist: song.artist, album: song.album || '',
-      album_art: song.albumArt || '', duration: song.duration || 0,
-      position: maxPos + 1, added_at: now,
+      playlist_id: req.params.id,
+      song_id: song.id,
+      source: song.source || (song.id?.length === 11 ? 'ytmusic' : 'jiosaavn'),
+      title: song.title,
+      artist: song.artist,
+      album: song.album || '',
+      album_art: song.albumArt || song.image || '',
+      duration: song.duration || 0,
+      position: maxPos + 1,
+      added_at: now,
     });
 
     const pl = db.data.playlists.find(p => p.id === req.params.id);
@@ -175,10 +183,22 @@ router.get('/artists', (req, res) => {
 
 router.post('/artists', (req, res) => {
   try {
-    const { id, name, image_url } = req.body;
+    const body = stripProtoPollutionKeys(req.body);
+    const { id, name } = body;
+    if (!id) return res.status(400).json({ error: 'artist id required' });
+    const image_url = body.image_url || body.image || '';
+    const source = body.source || (body.type === 'channel' ? 'youtube' : 'jiosaavn');
     const existing = db.data.followed_artists;
     const idx = existing.findIndex(a => a.id === id);
-    const entry = { id, name, image_url: image_url || '', followed_at: Math.floor(Date.now() / 1000) };
+    const entry = {
+      ...body,
+      id,
+      name,
+      image_url,
+      image: image_url,
+      source,
+      followed_at: Math.floor(Date.now() / 1000)
+    };
     if (idx >= 0) existing[idx] = entry; else existing.push(entry);
     db.save();
     res.json({ success: true });
@@ -201,7 +221,19 @@ router.get('/albums', (req, res) => {
 
 router.post('/albums', (req, res) => {
   try {
-    const album = { ...req.body, saved_at: Math.floor(Date.now() / 1000) };
+    const body = stripProtoPollutionKeys(req.body);
+    if (!body.id) return res.status(400).json({ error: 'album id required' });
+    const coverArt = body.coverArt || body.image || body.cover_url || '';
+    const album = {
+      ...body,
+      name: body.name || body.title || '',
+      title: body.title || body.name || '',
+      coverArt,
+      cover_url: coverArt,
+      image: coverArt,
+      source: body.source || 'jiosaavn',
+      saved_at: Math.floor(Date.now() / 1000)
+    };
     const idx = db.data.saved_albums.findIndex(a => a.id === album.id);
     if (idx >= 0) db.data.saved_albums[idx] = album; else db.data.saved_albums.push(album);
     db.save();
@@ -227,7 +259,9 @@ router.get('/recent', (req, res) => {
 
 router.post('/recent', (req, res) => {
   try {
-    const song = { ...req.body, played_at: Math.floor(Date.now() / 1000) };
+    const body = stripProtoPollutionKeys(req.body);
+    if (!body.id) return res.status(400).json({ error: 'song id required' });
+    const song = { ...body, played_at: Math.floor(Date.now() / 1000) };
     db.data.recently_played = db.data.recently_played.filter(s => s.id !== song.id);
     db.data.recently_played.unshift(song);
     if (db.data.recently_played.length > 100) db.data.recently_played = db.data.recently_played.slice(0, 100);

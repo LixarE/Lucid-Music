@@ -2,9 +2,13 @@ import { collection, getDocs, setDoc, doc, deleteDoc, writeBatch, query, orderBy
 import type { Unsubscribe } from 'firebase/firestore';
 import { db, auth } from './firebase';
 import * as localDb from './libraryDB';
+import { MASTER_PLAYLIST_ID } from './libraryDB';
 
 let unsubscribeListeners: Unsubscribe[] = [];
 let playlistSongsUnsubscribers: Record<string, Unsubscribe> = {};
+
+let lastFullSyncTime = 0;
+const FULL_SYNC_INTERVAL_MS = 2 * 60 * 1000; // 2 minutes cooldown between heavy full library scans
 
 // Sync from Firebase to Local (Cloud is source of truth).
 // This function performs a full reconciliation:
@@ -16,10 +20,17 @@ export const syncNonRealtimeData = async () => {
   const user = auth.currentUser;
   if (!user || !db) return;
 
+  // Avoid running duplicate full scans on rapid page switches or multiple auth triggers
+  const now = Date.now();
+  if (now - lastFullSyncTime < FULL_SYNC_INTERVAL_MS) {
+    return;
+  }
+  lastFullSyncTime = now;
+
   try {
     const userRef = doc(db, 'users', user.uid);
 
-    // ── Liked Songs ─────────────────────────────────────────────────
+    // ── Liked Songs ─────────────────────────────────────────────────────────────
     const likedSnap = await getDocs(collection(userRef, 'likedSongs'));
     const cloudLikedIds = new Set(likedSnap.docs.map(d => d.id));
     const localLikedIds = await localDb.getAllLocalLikedSongIds();
@@ -30,40 +41,50 @@ export const syncNonRealtimeData = async () => {
       await localDb.addLocalLikedSong({ id: d.id, ...d.data() } as any);
     }
 
-    // ── Followed Artists ─────────────────────────────────────────────
+    // ── Followed Artists ─────────────────────────────────────────────────────────
     const artistSnap = await getDocs(collection(userRef, 'followedArtists'));
-    const cloudArtistIds = new Set(artistSnap.docs.map(d => d.id));
-    const localArtistIds = await localDb.getAllLocalFollowedArtistIds();
-    for (const id of localArtistIds) {
-      if (!cloudArtistIds.has(id)) await localDb.removeLocalFollowedArtist(id);
+    const cloudArtists = artistSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const cloudArtistIds = new Set(cloudArtists.map(a => a.id));
+    const localArtists = await localDb.getLocalFollowedArtists();
+    for (const localArtist of localArtists) {
+      if (localArtist.id && !cloudArtistIds.has(localArtist.id)) {
+        await pushItemToFirebase('followedArtists', localArtist.id, localArtist);
+      }
     }
-    for (const d of artistSnap.docs) {
-      await localDb.addLocalFollowedArtist({ id: d.id, ...d.data() } as any);
+    for (const cloudArtist of cloudArtists) {
+      await localDb.addLocalFollowedArtist(cloudArtist as any);
     }
 
-    // ── Saved Albums ─────────────────────────────────────────────────
+    // ── Saved Albums ─────────────────────────────────────────────────────────────
     const albumSnap = await getDocs(collection(userRef, 'savedAlbums'));
-    const cloudAlbumIds = new Set(albumSnap.docs.map(d => d.id));
-    const localAlbumIds = await localDb.getAllLocalSavedAlbumIds();
-    for (const id of localAlbumIds) {
-      if (!cloudAlbumIds.has(id)) await localDb.removeLocalSavedAlbum(id);
+    const cloudAlbums = albumSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const cloudAlbumIds = new Set(cloudAlbums.map(a => a.id));
+    const localAlbums = await localDb.getLocalSavedAlbums();
+    for (const localAlbum of localAlbums) {
+      if (localAlbum.id && !cloudAlbumIds.has(localAlbum.id)) {
+        await pushItemToFirebase('savedAlbums', localAlbum.id, localAlbum);
+      }
     }
-    for (const d of albumSnap.docs) {
-      await localDb.addLocalSavedAlbum({ id: d.id, ...d.data() } as any);
+    for (const cloudAlbum of cloudAlbums) {
+      await localDb.addLocalSavedAlbum(cloudAlbum as any);
     }
 
-    // ── Playlists (metadata + songs subcollection) ───────────────────
+    // ── Playlists (metadata + songs subcollection) ──────────────────────────────
     const playlistSnap = await getDocs(collection(userRef, 'playlists'));
     const cloudPlaylistIds = new Set(playlistSnap.docs.map(d => d.id));
     const localPlaylistIds = await localDb.getAllLocalPlaylistIds();
-    // Delete playlists that were removed on another device
+    // Delete playlists that were removed on another device (never delete Master Playlist via sync)
     for (const id of localPlaylistIds) {
+      if (id === MASTER_PLAYLIST_ID) continue;
       if (!cloudPlaylistIds.has(id)) await localDb.deleteLocalPlaylist(id);
     }
-    // Upsert playlist metadata and reconcile each playlist's songs
+    // Upsert playlist metadata and reconcile each playlist's songs (skip Master Playlist — it's local-only)
     for (const d of playlistSnap.docs) {
       const pId = d.id;
+      if (pId === MASTER_PLAYLIST_ID) continue;
       const playlistData = d.data();
+      const existingLocal = await localDb.getLocalPlaylistById(pId);
+
       await localDb.createLocalPlaylist({
         id: pId,
         created_at: playlistData.created_at || Date.now(),
@@ -71,37 +92,41 @@ export const syncNonRealtimeData = async () => {
         ...playlistData,
       } as any);
 
-      // Reconcile songs inside this playlist
-      const songSnap = await getDocs(collection(d.ref, 'songs'));
-      const cloudSongIds = new Set(songSnap.docs.map(s => s.id));
-      const localSongIds = await localDb.getAllLocalPlaylistSongIds(pId);
-      for (const songId of localSongIds) {
-        if (!cloudSongIds.has(songId)) await localDb.removeSongFromLocalPlaylist(pId, songId);
-      }
-      for (const s of songSnap.docs) {
-        const songData = s.data();
-        if (songData && (songData.song || songData.id)) {
-          await localDb.addSongToLocalPlaylist(pId, songData.song || songData, {
-            addedAt: songData.addedAt,
-            order: songData.order,
-          });
+      // Differential Optimization: Only fetch songs subcollection if cloud updated_at is newer
+      // or if local playlist songs haven't been populated yet.
+      const shouldSyncSongs = !existingLocal || !existingLocal.updated_at || (playlistData.updated_at > existingLocal.updated_at);
+      if (shouldSyncSongs) {
+        const songSnap = await getDocs(collection(d.ref, 'songs'));
+        const cloudSongIds = new Set(songSnap.docs.map(s => s.id));
+        const localSongIds = await localDb.getAllLocalPlaylistSongIds(pId);
+        for (const songId of localSongIds) {
+          if (!cloudSongIds.has(songId)) await localDb.removeSongFromLocalPlaylist(pId, songId);
+        }
+        for (const s of songSnap.docs) {
+          const songData = s.data();
+          if (songData && (songData.song || songData.id)) {
+            await localDb.addSongToLocalPlaylist(pId, songData.song || songData, {
+              addedAt: songData.addedAt,
+              order: songData.order,
+            });
+          }
         }
       }
     }
 
-    // ── Recently Played (append-only, no deletion needed) ────────────
+    // â”€â”€ Recently Played (append-only, no deletion needed) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const recentSnap = await getDocs(query(collection(userRef, 'recentlyPlayed'), orderBy('playedAt', 'desc'), limit(50)));
     for (const d of recentSnap.docs) {
       await localDb.addLocalRecentlyPlayed({ id: d.id, ...d.data() });
     }
 
-    // ── Recently Played Albums (append-only) ─────────────────────────
+    // â”€â”€ Recently Played Albums (append-only) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const recentAlbumsSnap = await getDocs(query(collection(userRef, 'recentlyPlayedAlbums'), orderBy('playedAt', 'desc'), limit(10)));
     for (const d of recentAlbumsSnap.docs) {
       await localDb.addLocalRecentlyPlayedAlbum({ id: d.id, ...d.data() } as any);
     }
 
-    // ── Search History (append-only) ─────────────────────────────────
+    // â”€â”€ Search History (append-only) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const historySnap = await getDocs(collection(userRef, 'searchHistory'));
     for (const d of historySnap.docs) {
       const data = d.data();
@@ -150,6 +175,8 @@ export const setupRealtimeSync = (onUpdate: () => void) => {
     let changed = false;
     for (const change of snap.docChanges()) {
       const pId = change.doc.id;
+      // Skip Master Playlist — it is local-only and must not be overwritten by Firebase sync
+      if (pId === MASTER_PLAYLIST_ID) continue;
       if (change.type === 'added' || change.type === 'modified') {
         const playlistData = change.doc.data();
         const playlist = { 
@@ -203,7 +230,7 @@ export const setupRealtimeSync = (onUpdate: () => void) => {
     let changed = false;
     for (const change of snap.docChanges()) {
       if (change.type === 'added' || change.type === 'modified') {
-        await localDb.addLocalFollowedArtist(change.doc.data() as any);
+        await localDb.addLocalFollowedArtist({ id: change.doc.id, ...change.doc.data() } as any);
         changed = true;
       }
       if (change.type === 'removed') {
@@ -220,7 +247,7 @@ export const setupRealtimeSync = (onUpdate: () => void) => {
     let changed = false;
     for (const change of snap.docChanges()) {
       if (change.type === 'added' || change.type === 'modified') {
-        await localDb.addLocalSavedAlbum(change.doc.data() as any);
+        await localDb.addLocalSavedAlbum({ id: change.doc.id, ...change.doc.data() } as any);
         changed = true;
       }
       if (change.type === 'removed') {
@@ -238,6 +265,27 @@ export const cleanupRealtimeSync = () => {
   unsubscribeListeners = [];
   Object.values(playlistSongsUnsubscribers).forEach(u => u());
   playlistSongsUnsubscribers = {};
+};
+
+// Helper to recursively strip any undefined fields so Firestore setDoc never throws Unsupported field value: undefined
+export const sanitizeForFirestore = (val: any): any => {
+  if (val === undefined || val === null) return null;
+  if (typeof val !== 'object') return val;
+  if (Array.isArray(val)) {
+    return val
+      .map(sanitizeForFirestore)
+      .filter(item => item !== undefined && item !== null);
+  }
+  const clean: Record<string, any> = {};
+  for (const [k, v] of Object.entries(val)) {
+    if (v !== undefined) {
+      const sanitized = sanitizeForFirestore(v);
+      if (sanitized !== undefined) {
+        clean[k] = sanitized;
+      }
+    }
+  }
+  return clean;
 };
 
 // Helper to ensure we don't save local download metadata to Firestore
@@ -260,11 +308,9 @@ export const pushItemToFirebase = async (collectionName: string, id: string, dat
   try {
     const docRef = doc(db, `users/${user.uid}/${collectionName}`, id);
     
-    // Remove undefined values and strip download info
+    // Deep sanitize data to eliminate any undefined values or invalid Firestore types
     const strippedData = stripDownloadInfo(data);
-    const cleanData = Object.fromEntries(
-      Object.entries(strippedData).filter(([_, v]) => v !== undefined)
-    );
+    const cleanData = sanitizeForFirestore(strippedData);
     
     await setDoc(docRef, cleanData, { merge: true });
   } catch (e) {
@@ -290,9 +336,7 @@ export const pushPlaylistSongToFirebase = async (playlistId: string, songId: str
     const docRef = doc(db, `users/${user.uid}/playlists/${playlistId}/songs`, songId);
     
     const strippedData = stripDownloadInfo(data);
-    const cleanData = Object.fromEntries(
-      Object.entries(strippedData).filter(([_, v]) => v !== undefined)
-    );
+    const cleanData = sanitizeForFirestore(strippedData);
     
     await setDoc(docRef, cleanData, { merge: true });
   } catch (e) {
@@ -327,9 +371,17 @@ export const deletePlaylistFromFirebase = async (playlistId: string) => {
   }
 };
 
+let lastPruneRecentTime = 0;
+let lastPruneAlbumsTime = 0;
+const PRUNE_COOLDOWN_MS = 10 * 60 * 1000; // Run pruning at most once every 10 minutes
+
 export const pruneRecentlyPlayedFirebase = async () => {
   const user = auth.currentUser;
   if (!user || !db) return;
+  const now = Date.now();
+  if (now - lastPruneRecentTime < PRUNE_COOLDOWN_MS) return;
+  lastPruneRecentTime = now;
+
   try {
     const q = query(
       collection(db, `users/${user.uid}/recentlyPlayed`),
@@ -352,6 +404,10 @@ export const pruneRecentlyPlayedFirebase = async () => {
 export const pruneRecentlyPlayedAlbumsFirebase = async () => {
   const user = auth.currentUser;
   if (!user || !db) return;
+  const now = Date.now();
+  if (now - lastPruneAlbumsTime < PRUNE_COOLDOWN_MS) return;
+  lastPruneAlbumsTime = now;
+
   try {
     const q = query(
       collection(db, `users/${user.uid}/recentlyPlayedAlbums`),

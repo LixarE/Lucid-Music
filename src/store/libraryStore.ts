@@ -6,7 +6,10 @@ import {
   getPlaylists, createPlaylist, deletePlaylist, updatePlaylist, addToPlaylist, removeFromPlaylist,
   getFollowedArtists, followArtist, unfollowArtist,
   getSavedAlbums, saveAlbum, unsaveAlbum,
+  rebuildMasterPlaylist,
+  refreshPlaylistCover,
 } from '@/api/library';
+import { MASTER_PLAYLIST_ID } from '@/lib/libraryDB';
 import { fetchSpotifyPlaylist } from '@/api/spotify';
 import { searchSongs } from '@/api/jiosaavn';
 
@@ -40,6 +43,16 @@ interface LibraryState {
   saveRemotePlaylistAction: (playlist: any, songs: Song[]) => Promise<void>;
 }
 
+function sortPlaylistsWithMaster(list: LocalPlaylist[]): LocalPlaylist[] {
+  return [...list].sort((a, b) => {
+    if (a.id === MASTER_PLAYLIST_ID) return -1;
+    if (b.id === MASTER_PLAYLIST_ID) return 1;
+    if (a.pinned && !b.pinned) return -1;
+    if (!a.pinned && b.pinned) return 1;
+    return b.created_at - a.created_at;
+  });
+}
+
 export const useLibraryStore = create<LibraryState>((set, get) => ({
   likedSongs: [],
   likedIds: new Set(),
@@ -61,11 +74,22 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
       const likedSongs = liked.status === 'fulfilled' ? liked.value : [];
       let loadedPlaylists = playlists.status === 'fulfilled' ? playlists.value : [];
-      loadedPlaylists.sort((a, b) => {
-        if (a.pinned && !b.pinned) return -1;
-        if (!a.pinned && b.pinned) return 1;
-        return b.created_at - a.created_at;
-      });
+      // Reconcile master playlist from all sources (handles existing accounts + sync)
+      let masterChanged = false;
+      try {
+        masterChanged = await rebuildMasterPlaylist();
+      } catch (e) {
+        console.error('Master playlist rebuild failed:', e);
+      }
+
+      // Only re-fetch playlists if master playlist actually changed
+      if (masterChanged) {
+        try {
+          const refreshed = await getPlaylists();
+          loadedPlaylists = refreshed;
+        } catch {}
+      }
+      loadedPlaylists = sortPlaylistsWithMaster(loadedPlaylists);
 
       const followedArtists = artists.status === 'fulfilled' ? artists.value : [];
       const savedAlbums = albums.status === 'fulfilled' ? albums.value : [];
@@ -105,34 +129,50 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       });
       await likeSong(song);
     }
+
+    // Notify hybrid search engine for Mini-BaRT liked status ranking
+    fetch('http://localhost:3001/api/search/interaction', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        songId: song.id,
+        type: isLiked ? 'unlike' : 'like',
+      }),
+    }).catch(() => {});
+
+    try {
+      const refreshed = await getPlaylists();
+      set({ playlists: sortPlaylistsWithMaster(refreshed) });
+    } catch {}
   },
 
   isLiked: (id) => get().likedIds.has(id),
 
   createNewPlaylist: async (name, description) => {
     const playlist = await createPlaylist(name, description);
-    set(s => ({ playlists: [playlist, ...s.playlists] }));
+    set(s => ({ playlists: sortPlaylistsWithMaster([playlist, ...s.playlists]) }));
     return playlist;
   },
 
   removePlaylist: async (id) => {
+    // The Master Playlist cannot be deleted
+    if (id === MASTER_PLAYLIST_ID) return;
     set(s => ({ playlists: s.playlists.filter(p => p.id !== id) }));
     await deletePlaylist(id);
+    try {
+      const refreshed = await getPlaylists();
+      set({ playlists: sortPlaylistsWithMaster(refreshed) });
+    } catch {}
   },
 
   togglePlaylistPin: async (id) => {
     const playlist = get().playlists.find(p => p.id === id);
-    if (!playlist) return;
+    if (!playlist || playlist.id === MASTER_PLAYLIST_ID) return;
     const newPinned = !playlist.pinned;
     await updatePlaylist(id, { pinned: newPinned });
     set(s => {
       const updatedPlaylists = s.playlists.map(p => p.id === id ? { ...p, pinned: newPinned } : p);
-      updatedPlaylists.sort((a, b) => {
-        if (a.pinned && !b.pinned) return -1;
-        if (!a.pinned && b.pinned) return 1;
-        return b.created_at - a.created_at;
-      });
-      return { playlists: updatedPlaylists };
+      return { playlists: sortPlaylistsWithMaster(updatedPlaylists) };
     });
   },
 
@@ -141,7 +181,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const playlist = await createPlaylist(data.title, 'Imported from Spotify', data.cover);
     
     // Add to state immediately so user sees it, songCount will update as we go
-    set(s => ({ playlists: [playlist, ...s.playlists] }));
+    set(s => ({ playlists: sortPlaylistsWithMaster([playlist, ...s.playlists]) }));
 
     let successCount = 0;
     
@@ -159,7 +199,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         if (res.songs && res.songs.length > 0) {
           // Take the best match (first one)
           const song = res.songs[0];
-          await addToPlaylist(playlist.id, song);
+          await addToPlaylist(playlist.id, song, true);
           successCount++;
         }
       } catch (err) {
@@ -174,6 +214,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       )
     }));
 
+    await refreshPlaylistCover(playlist.id);
     if (onProgress) {
       onProgress(100, 'Import Complete');
     }
@@ -185,7 +226,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const playlist = await createPlaylist(name, 'Imported from Text', undefined);
     
     // Add to state immediately
-    set(s => ({ playlists: [playlist, ...s.playlists] }));
+    set(s => ({ playlists: sortPlaylistsWithMaster([playlist, ...s.playlists]) }));
 
     let successCount = 0;
     
@@ -202,7 +243,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         
         if (res.songs && res.songs.length > 0) {
           const song = res.songs[0];
-          await addToPlaylist(playlist.id, song);
+          await addToPlaylist(playlist.id, song, true);
           successCount++;
         }
       } catch (err) {
@@ -217,6 +258,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       )
     }));
 
+    await refreshPlaylistCover(playlist.id);
     if (onProgress) {
       onProgress(100, 'Import Complete');
     }
@@ -227,9 +269,16 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   addSongToPlaylist: async (playlistId, song) => {
     await addToPlaylist(playlistId, song);
     set(s => ({
-      playlists: s.playlists.map(p => 
-        p.id === playlistId ? { ...p, songCount: (p.songCount || 0) + 1 } : p
-      )
+      playlists: s.playlists.map(p => {
+        if (p.id === playlistId) return { ...p, songCount: (p.songCount || 0) + 1 };
+        // If song is new to master, bump its count too
+        if (p.id === MASTER_PLAYLIST_ID && playlistId !== MASTER_PLAYLIST_ID) {
+          const alreadyInMaster = s.playlists.find(x => x.id === MASTER_PLAYLIST_ID);
+          // We'll re-sync count on next full load; just optimistically bump if song not already tracked
+          return { ...p, songCount: (p.songCount || 0) + 1 };
+        }
+        return p;
+      })
     }));
   },
 
@@ -240,6 +289,10 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       )
     }));
     await removeFromPlaylist(playlistId, songId);
+    try {
+      const refreshed = await getPlaylists();
+      set({ playlists: sortPlaylistsWithMaster(refreshed) });
+    } catch {}
   },
 
   followArtistAction: async (artist) => {
@@ -283,6 +336,6 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       await addToPlaylist(p.id, song);
     }
     const updatedPlaylists = await getPlaylists();
-    set({ playlists: updatedPlaylists });
+    set({ playlists: sortPlaylistsWithMaster(updatedPlaylists) });
   },
 }));

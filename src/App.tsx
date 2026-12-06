@@ -18,21 +18,30 @@ import { ArtistPage } from '@/pages/Artist';
 import { YouTubeChannelPage } from '@/pages/YouTubeChannel';
 import { YouTubePlaylistPage } from '@/pages/YouTubePlaylist';
 import { Tracker } from '@/pages/Tracker';
+import { YTMusicAlbumPage } from '@/pages/YTMusicAlbum';
+import { YTMusicArtistPage } from '@/pages/YTMusicArtist';
+import { YTMusicPlaylistPage } from '@/pages/YTMusicPlaylist';
 import { AddToPlaylistModal } from '@/components/AddToPlaylistModal';
+import { SongCreditsModal } from '@/components/SongCreditsModal';
+import { DownloadQueueModal } from '@/components/DownloadQueueModal';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useTrackerStore } from '@/store/trackerStore';
+import { useDownloadStore } from '@/store/downloadStore';
 import { auth } from '@/lib/firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 
 import { queryClient } from '@/lib/queryClient';
+import { useMobileBackButton } from '@/hooks/useMobileBackButton';
 
 function AppContent() {
   const queryClient = useQueryClient();
   const { loadLibrary } = useLibraryStore();
+  useMobileBackButton();
 
   useEffect(() => {
     loadLibrary();
     useTrackerStore.getState().loadEvents();
+    useDownloadStore.getState().initDownloads();
 
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (user) {
@@ -64,6 +73,8 @@ function AppContent() {
       {/* Hidden audio engine */}
       <AudioEngine />
       <AddToPlaylistModal />
+      <SongCreditsModal />
+      <DownloadQueueModal />
 
       {/* Desktop layout */}
       <div className="hidden lg:grid relative z-10" style={{ gridTemplateColumns: 'var(--sidebar-width) 1fr', gridTemplateRows: '1fr var(--player-height)', height: '100dvh' }}>
@@ -83,6 +94,9 @@ function AppContent() {
                 <Route path="/artist/:id" element={<ArtistPage />} />
                 <Route path="/youtube/channel/:id" element={<YouTubeChannelPage />} />
                 <Route path="/youtube/playlist/:id" element={<YouTubePlaylistPage />} />
+                <Route path="/ytmusic/album/:id" element={<YTMusicAlbumPage />} />
+                <Route path="/ytmusic/artist/:id" element={<YTMusicArtistPage />} />
+                <Route path="/ytmusic/playlist/:id" element={<YTMusicPlaylistPage />} />
               </Routes>
             </AnimatePresence>
           </div>
@@ -111,6 +125,9 @@ function AppContent() {
             <Route path="/artist/:id" element={<ArtistPage />} />
             <Route path="/youtube/channel/:id" element={<YouTubeChannelPage />} />
             <Route path="/youtube/playlist/:id" element={<YouTubePlaylistPage />} />
+            <Route path="/ytmusic/album/:id" element={<YTMusicAlbumPage />} />
+            <Route path="/ytmusic/artist/:id" element={<YTMusicArtistPage />} />
+            <Route path="/ytmusic/playlist/:id" element={<YTMusicPlaylistPage />} />
           </Routes>
         </main>
       </div>

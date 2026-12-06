@@ -5,7 +5,11 @@
 @tailwind utilities;
 
 /* ── Base Reset ───────────────────────────────────────────── */
-*, *::before, *::after { box-sizing: border-box; }
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
 
 :root {
   --player-height: 88px;
@@ -24,7 +28,9 @@
   }
 }
 
-html { scroll-behavior: smooth; }
+html {
+  scroll-behavior: auto;
+}
 
 body {
   margin: 0;
@@ -35,13 +41,73 @@ body {
   -webkit-font-smoothing: antialiased;
   /* Remove tap highlight flash on mobile */
   -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+input,
+textarea {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+img {
+  -webkit-user-drag: none;
+  user-drag: none;
+  -webkit-user-select: none;
+  user-select: none;
+  pointer-events: none;
+}
+
+/* ── Global Scroll Containers ─────────────────────────────── */
+.overflow-y-auto {
+  overflow-y: auto !important;
+  -webkit-overflow-scrolling: touch;
+  scroll-behavior: auto;
+  touch-action: pan-x pan-y;
+  overscroll-behavior-y: auto;
+}
+
+.overflow-x-auto {
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  -webkit-overflow-scrolling: touch;
+  scroll-behavior: auto;
+  touch-action: pan-x pan-y;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
 }
 
 /* ── Custom Scrollbar ─────────────────────────────────────── */
-::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 9999px; }
-::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.2); }
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+/* ── Hide Scrollbar Utility ──────────────────────────────── */
+.no-scrollbar::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none !important;
+  scrollbar-width: none !important;
+}
 
 /* ── Glassmorphic Components ──────────────────────────────── */
 @layer components {
@@ -55,6 +121,9 @@ body {
 
   .glass-card {
     @apply glass rounded-2xl transition-all duration-300;
+    touch-action: pan-x pan-y;
+    -webkit-user-select: none;
+    user-select: none;
   }
 
   .glass-card:hover {
@@ -91,11 +160,15 @@ body {
     background: linear-gradient(135deg, #3d5eff, #7c3aed);
     box-shadow: 0 4px 20px rgba(61, 94, 255, 0.3);
   }
+
   .btn-primary:hover {
     box-shadow: 0 6px 28px rgba(61, 94, 255, 0.5);
     transform: translateY(-1px);
   }
-  .btn-primary:active { transform: translateY(0); }
+
+  .btn-primary:active {
+    transform: translateY(0);
+  }
 
   .btn-ghost {
     @apply inline-flex items-center gap-2 px-4 py-2 rounded-full font-medium text-sm text-white/70 hover:text-white transition-all duration-200 hover:bg-white/10;
@@ -118,6 +191,7 @@ body {
     touch-action: manipulation;
     transition: transform 0.1s ease;
   }
+
   .mobile-icon-btn:active {
     transform: scale(0.88);
   }
@@ -125,9 +199,10 @@ body {
   .input-glass {
     @apply w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white placeholder-white/30 outline-none transition-all duration-200;
   }
+
   .input-glass:focus {
     @apply border-brand-500/60;
-    background: rgba(255,255,255,0.08);
+    background: rgba(255, 255, 255, 0.08);
     box-shadow: 0 0 0 3px rgba(61, 94, 255, 0.15);
   }
 
@@ -137,7 +212,7 @@ body {
 
   .skeleton {
     @apply rounded-lg;
-    background: linear-gradient(90deg, rgba(255,255,255,0.04) 25%, rgba(255,255,255,0.08) 50%, rgba(255,255,255,0.04) 75%);
+    background: linear-gradient(90deg, rgba(255, 255, 255, 0.04) 25%, rgba(255, 255, 255, 0.08) 50%, rgba(255, 255, 255, 0.04) 75%);
     background-size: 200% 100%;
     animation: shimmer 1.5s infinite;
   }
@@ -146,12 +221,17 @@ body {
     @apply flex items-center gap-4 p-3 rounded-xl cursor-pointer;
     transition: background 0.18s ease, transform 0.15s ease, border-color 0.18s ease;
     border: 1px solid transparent;
+    touch-action: pan-x pan-y;
+    -webkit-user-select: none;
+    user-select: none;
   }
+
   .song-row:hover {
     background: rgba(255, 255, 255, 0.06);
     transform: translateX(2px);
     border-color: rgba(255, 255, 255, 0.06);
   }
+
   .song-row.active {
     background: rgba(61, 94, 255, 0.12);
     border: 1px solid rgba(61, 94, 255, 0.2);
@@ -164,6 +244,7 @@ body {
     min-height: 44px;
     justify-content: center;
   }
+
   .nav-item.active {
     @apply text-brand-400;
   }
@@ -171,6 +252,7 @@ body {
   .progress-bar {
     @apply relative h-1 rounded-full bg-white/10 cursor-pointer;
   }
+
   .progress-bar-fill {
     @apply absolute inset-y-0 left-0 rounded-full transition-all;
     background: linear-gradient(90deg, #3d5eff, #7c3aed);
@@ -187,43 +269,85 @@ body {
     white-space: nowrap;
     overflow: hidden;
   }
+
   .marquee-text.overflow {
     animation: marquee 8s linear infinite;
   }
+
   @keyframes marquee {
-    0%   { transform: translateX(0); }
-    100% { transform: translateX(-50%); }
+    0% {
+      transform: translateX(0);
+    }
+
+    100% {
+      transform: translateX(-50%);
+    }
   }
 }
 
 /* ── Entrance Animations (CSS-only, zero JS overhead) ─────── */
 @keyframes fadeSlideUp {
-  from { opacity: 0; transform: translateY(12px); }
-  to   { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
+
 @keyframes fadeIn {
-  from { opacity: 0; }
-  to   { opacity: 1; }
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
 }
+
 @keyframes shimmer {
-  0%   { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
+  0% {
+    background-position: 200% 0;
+  }
+
+  100% {
+    background-position: -200% 0;
+  }
 }
 
 /* Apply to page sections — staggered via nth-child delay */
 .page-section {
   animation: fadeSlideUp 0.35s ease both;
 }
-.page-section:nth-child(1) { animation-delay: 0.00s; }
-.page-section:nth-child(2) { animation-delay: 0.06s; }
-.page-section:nth-child(3) { animation-delay: 0.12s; }
-.page-section:nth-child(4) { animation-delay: 0.18s; }
-.page-section:nth-child(5) { animation-delay: 0.22s; }
+
+.page-section:nth-child(1) {
+  animation-delay: 0.00s;
+}
+
+.page-section:nth-child(2) {
+  animation-delay: 0.06s;
+}
+
+.page-section:nth-child(3) {
+  animation-delay: 0.12s;
+}
+
+.page-section:nth-child(4) {
+  animation-delay: 0.18s;
+}
+
+.page-section:nth-child(5) {
+  animation-delay: 0.22s;
+}
 
 /* Queue item fade-in — applied via inline style animation-delay */
 .queue-item-enter {
   animation: fadeSlideUp 0.22s ease both;
 }
+
 body::before {
   content: '';
   position: fixed;
@@ -252,28 +376,53 @@ body::before {
 
 /* ── Album Art Rotation ──────────────────────────────────── */
 @keyframes rotate-art {
-  from { transform: rotate(0deg); }
-  to   { transform: rotate(360deg); }
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
 }
-.art-spinning { animation: rotate-art 20s linear infinite; }
-.art-spinning.paused { animation-play-state: paused; }
+
+.art-spinning {
+  animation: rotate-art 20s linear infinite;
+}
+
+.art-spinning.paused {
+  animation-play-state: paused;
+}
 
 /* ── Neon Glow Pulse ─────────────────────────────────────── */
 @keyframes neon-pulse {
-  0%, 100% { box-shadow: 0 0 8px var(--brand-glow); }
-  50%       { box-shadow: 0 0 20px var(--brand-glow), 0 0 40px rgba(61,94,255,0.2); }
+
+  0%,
+  100% {
+    box-shadow: 0 0 8px var(--brand-glow);
+  }
+
+  50% {
+    box-shadow: 0 0 20px var(--brand-glow), 0 0 40px rgba(61, 94, 255, 0.2);
+  }
 }
-.neon-pulse { animation: neon-pulse 2s ease-in-out infinite; }
+
+.neon-pulse {
+  animation: neon-pulse 2s ease-in-out infinite;
+}
 
 /* ── Lyrics Highlight ────────────────────────────────────── */
 .lyric-line {
   @apply text-center py-2 text-lg text-white/40 transition-all duration-500 cursor-pointer;
 }
+
 .lyric-line.active {
   @apply text-white text-xl font-semibold;
   text-shadow: 0 0 20px rgba(61, 94, 255, 0.8);
 }
-.lyric-line:hover { @apply text-white/70; }
+
+.lyric-line:hover {
+  @apply text-white/70;
+}
 
 /* ── Touch / Mobile Optimizations ────────────────────────── */
 /* Remove hover effects on touch-only devices (no mouse) */
@@ -282,17 +431,47 @@ body::before {
     background: rgba(255, 255, 255, 0.04);
     border-color: rgba(255, 255, 255, 0.08);
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-    transform: none;
+    transform: none !important;
   }
+
   .song-row:hover {
     background: transparent;
-    transform: none;
+    transform: none !important;
     border-color: transparent;
   }
+
   .btn-primary:hover {
     box-shadow: 0 4px 20px rgba(61, 94, 255, 0.3);
-    transform: none;
+    transform: none !important;
   }
+
+  /* Prevent hover transforms from disrupting touch scroll */
+  [class*="hover:-translate-y"],
+  [class*="hover:translate-y"],
+  [class*="hover:scale"] {
+    transform: none !important;
+  }
+
+  /* Disable transform transitions on touch devices */
+  .glass-card,
+  .song-row,
+  [class*="hover:-translate-y"],
+  [class*="hover:translate-y"],
+  [class*="hover:scale"] {
+    transition-property: background-color, border-color, color, fill, stroke, opacity, box-shadow !important;
+  }
+}
+
+/* Ensure interactive elements inside cards can be tapped reliably */
+button,
+a,
+input,
+textarea,
+select,
+.btn-icon,
+[role="button"] {
+  pointer-events: auto;
+  touch-action: manipulation;
 }
 
 /* Eliminate 300ms tap delay globally */
@@ -311,6 +490,7 @@ body::before {
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
+
 .scrollbar-none::-webkit-scrollbar {
   display: none;
 }
@@ -320,4 +500,24 @@ body::before {
   .always-visible-touch {
     opacity: 1 !important;
   }
+}
+
+/* Remove outline/border on click for recharts and chart elements */
+.recharts-responsive-container,
+.recharts-responsive-container:focus,
+.recharts-responsive-container:focus-visible,
+.recharts-wrapper,
+.recharts-wrapper:focus,
+.recharts-wrapper:focus-visible,
+.recharts-surface,
+.recharts-surface:focus,
+.recharts-surface:focus-visible,
+svg.recharts-surface,
+svg.recharts-surface:focus,
+svg.recharts-surface:focus-visible,
+svg.recharts-surface * {
+  outline: none !important;
+  border: none !important;
+  box-shadow: none !important;
+  -webkit-tap-highlight-color: transparent !important;
 }

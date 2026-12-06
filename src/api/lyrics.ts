@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { decodeHtml } from '@/utils/text';
 
 const api = axios.create({ baseURL: 'http://localhost:3001/api' });
 
@@ -39,8 +40,10 @@ export function parseLRC(lrc: string): LyricLine[] {
 
 export const getLyrics = async (track: string, artist: string, album?: string, duration?: number): Promise<Lyrics | null> => {
   try {
-    const params: Record<string, string | number> = { track, artist };
-    if (album) params.album = album;
+    const cleanTrack = decodeHtml(track);
+    const cleanArtist = decodeHtml(artist);
+    const params: Record<string, string | number> = { track: cleanTrack, artist: cleanArtist };
+    if (album) params.album = decodeHtml(album);
     if (duration) params.duration = duration;
 
     const { data } = await api.get('/lyrics', { params });

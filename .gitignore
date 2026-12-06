@@ -7,10 +7,35 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+# Dependencies & Build Outputs
 node_modules
 dist
 dist-ssr
+dist_electron*
+*.apk
+*.aab
+*.exe
+*.blockmap
+latest.yml
+builder-debug.yml
+builder-effective-config.yaml
+android/app/build/
+android/app/src/main/assets/public/
+android/.gradle/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
 *.local
+google-services.json
+
+# Runtime Data, Caches & Downloaded Media
+backend/data/
+backend/*-player-script.js
+scratch/
+scratch.*
+update-api.cjs
 
 # Editor directories and files
 .vscode/*

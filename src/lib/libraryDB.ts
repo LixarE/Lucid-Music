@@ -2,6 +2,20 @@ import { openDB } from 'idb';
 import type { DBSchema, IDBPDatabase } from 'idb';
 import type { Song } from '@/api/jiosaavn';
 import type { LocalPlaylist } from '@/api/library';
+import { decodeHtml } from '@/utils/text';
+
+/** Fixed ID for the auto-managed Master Playlist. Never changes. */
+export const MASTER_PLAYLIST_ID = '__master_playlist__';
+
+function cleanSongRecord<T extends { title?: string; artist?: string; album?: string }>(s: T): T {
+  if (!s) return s;
+  return {
+    ...s,
+    title: decodeHtml(s.title),
+    artist: decodeHtml(s.artist),
+    album: decodeHtml(s.album),
+  };
+}
 
 interface LibraryDB extends DBSchema {
   likedSongs: {
@@ -78,11 +92,12 @@ export const initLibraryDB = () => {
 export const getLocalLikedSongs = async () => {
   const db = await initLibraryDB();
   const songs = await db.getAll('likedSongs');
-  return songs.sort((a, b) => b.addedAt - a.addedAt);
+  return songs.map(cleanSongRecord).sort((a, b) => b.addedAt - a.addedAt);
 };
 export const addLocalLikedSong = async (song: Song & { addedAt?: number }) => {
   const db = await initLibraryDB();
-  await db.put('likedSongs', { ...song, addedAt: song.addedAt || Date.now() });
+  const clean = cleanSongRecord(song);
+  await db.put('likedSongs', { ...clean, addedAt: clean.addedAt || Date.now() });
 };
 export const removeLocalLikedSong = async (id: string) => {
   const db = await initLibraryDB();
@@ -92,6 +107,11 @@ export const getAllLocalLikedSongIds = async (): Promise<string[]> => {
   const db = await initLibraryDB();
   return db.getAllKeys('likedSongs');
 };
+export const isLocalLikedSong = async (songId: string): Promise<boolean> => {
+  const db = await initLibraryDB();
+  const item = await db.get('likedSongs', songId);
+  return !!item;
+};
 
 // --- Playlists ---
 export const getLocalPlaylists = async () => {
@@ -99,13 +119,27 @@ export const getLocalPlaylists = async () => {
   const playlists = await db.getAll('playlists');
   
   const enrichedPlaylists = await Promise.all(playlists.map(async (p) => {
-    const songs = await db.transaction('playlistSongs').store.index('by-playlist').getAll(p.id);
-    const images = [...new Set(songs.map(s => s.song.albumArt || (s.song as any).image_url))].filter(Boolean);
+    const tx = db.transaction('playlistSongs', 'readonly');
+    const index = tx.store.index('by-playlist');
+    const songCount = await index.count(p.id);
+
+    // Fast-path cover extraction: read at most 4 covers without fetching entire table
+    let cursor = await index.openCursor(p.id);
+    const images: string[] = [];
+    const seenImages = new Set<string>();
+    while (cursor && images.length < 4) {
+      const img = cursor.value.song?.albumArt || (cursor.value.song as any)?.image_url;
+      if (img && !seenImages.has(img)) {
+        seenImages.add(img);
+        images.push(img);
+      }
+      cursor = await cursor.continue();
+    }
     
     return {
       ...p,
-      songCount: songs.length,
-      images: images.slice(0, 4)
+      songCount,
+      images
     };
   }));
 
@@ -122,6 +156,13 @@ export const updateLocalPlaylist = async (id: string, updates: Partial<LocalPlay
     await db.put('playlists', { ...existing, ...updates });
   }
 };
+export const getLocalPlaylistById = async (id: string): Promise<LocalPlaylist | null> => {
+  const db = await initLibraryDB();
+  const playlist = await db.get('playlists', id);
+  if (!playlist) return null;
+  const songCount = await db.transaction('playlistSongs').store.index('by-playlist').count(id);
+  return { ...playlist, songCount };
+};
 export const getAllLocalPlaylistIds = async (): Promise<string[]> => {
   const db = await initLibraryDB();
   return db.getAllKeys('playlists');
@@ -132,6 +173,11 @@ export const getAllLocalPlaylistSongIds = async (playlistId: string): Promise<st
   const songs = await index.getAll(playlistId);
   // The key stored in playlistSongs is `${playlistId}_${songId}`, extract songId
   return songs.map(s => s.song.id);
+};
+export const isSongInLocalPlaylist = async (playlistId: string, songId: string): Promise<boolean> => {
+  const db = await initLibraryDB();
+  const item = await db.get('playlistSongs', `${playlistId}_${songId}`);
+  return !!item;
 };
 export const deleteLocalPlaylist = async (id: string) => {
   const db = await initLibraryDB();
@@ -149,14 +195,23 @@ export const addSongToLocalPlaylist = async (playlistId: string, song: Song, ove
   const db = await initLibraryDB();
   const tx = db.transaction('playlistSongs', 'readwrite');
   const index = tx.store.index('by-playlist');
-  const existing = await index.getAll(playlistId);
-  const maxOrder = existing.reduce((max, s) => Math.max(max, s.order || 0), 0);
-  const newOrder = overrides?.order ?? (maxOrder + 1);
 
+  let newOrder = overrides?.order;
+  if (newOrder === undefined) {
+    if (playlistId === MASTER_PLAYLIST_ID) {
+      newOrder = Date.now();
+    } else {
+      const existing = await index.getAll(playlistId);
+      const maxOrder = existing.reduce((max, s) => Math.max(max, s.order || 0), 0);
+      newOrder = maxOrder + 1;
+    }
+  }
+
+  const clean = cleanSongRecord(song);
   await tx.store.put({ 
-    id: `${playlistId}_${song.id}`, 
+    id: `${playlistId}_${clean.id}`, 
     playlistId, 
-    song, 
+    song: clean, 
     addedAt: overrides?.addedAt ?? Date.now(),
     order: newOrder
   });
@@ -167,9 +222,17 @@ export const addSongToLocalPlaylist = async (playlistId: string, song: Song, ove
 export const removeSongFromLocalPlaylist = async (playlistId: string, songId: string) => {
   const db = await initLibraryDB();
   const tx = db.transaction('playlistSongs', 'readwrite');
-  const index = tx.store.index('by-playlist');
   
   const idToDelete = `${playlistId}_${songId}`;
+
+  // For Master Playlist: do not re-index all other songs, delete the record in O(1)
+  if (playlistId === MASTER_PLAYLIST_ID) {
+    await tx.store.delete(idToDelete);
+    await tx.done;
+    return [];
+  }
+
+  const index = tx.store.index('by-playlist');
   const songToDelete = await tx.store.get(idToDelete);
   
   if (!songToDelete) {
@@ -198,6 +261,70 @@ export const removeSongFromLocalPlaylist = async (playlistId: string, songId: st
   await tx.done;
   return updatedSongs;
 };
+
+/**
+ * Smart reconciliation for Master Playlist:
+ * Operates in a SINGLE readwrite transaction.
+ * Compares desired songs against existing master songs.
+ * Only deletes removed songs and only inserts newly discovered songs.
+ * Preserves existing order and avoids wiping/re-inserting the entire table.
+ * Returns true if any changes occurred, false otherwise.
+ */
+export const reconcileMasterPlaylistInDb = async (desiredSongs: Song[]): Promise<boolean> => {
+  const db = await initLibraryDB();
+  const tx = db.transaction('playlistSongs', 'readwrite');
+  const index = tx.store.index('by-playlist');
+
+  const existingRecords = await index.getAll(MASTER_PLAYLIST_ID);
+  const existingMap = new Map<string, typeof existingRecords[0]>();
+  let maxOrder = 0;
+
+  for (const record of existingRecords) {
+    if (record?.song?.id) {
+      existingMap.set(record.song.id, record);
+      if (record.order && record.order > maxOrder) {
+        maxOrder = record.order;
+      }
+    }
+  }
+
+  // Deduplicate desired songs by song.id
+  const desiredMap = new Map<string, Song>();
+  for (const song of desiredSongs) {
+    if (song && song.id && !desiredMap.has(song.id)) {
+      desiredMap.set(song.id, song);
+    }
+  }
+
+  let hasChanges = false;
+
+  // 1. Delete orphaned songs from master
+  for (const [id] of existingMap) {
+    if (!desiredMap.has(id)) {
+      await tx.store.delete(`${MASTER_PLAYLIST_ID}_${id}`);
+      hasChanges = true;
+    }
+  }
+
+  // 2. Add missing songs to master
+  for (const [id, song] of desiredMap) {
+    if (!existingMap.has(id)) {
+      maxOrder += 1;
+      const clean = cleanSongRecord(song);
+      await tx.store.put({
+        id: `${MASTER_PLAYLIST_ID}_${clean.id}`,
+        playlistId: MASTER_PLAYLIST_ID,
+        song: clean,
+        addedAt: Date.now(),
+        order: maxOrder
+      });
+      hasChanges = true;
+    }
+  }
+
+  await tx.done;
+  return hasChanges;
+};
 export const getLocalPlaylistSongs = async (playlistId: string) => {
   const db = await initLibraryDB();
   const index = db.transaction('playlistSongs').store.index('by-playlist');
@@ -220,7 +347,7 @@ export const getLocalPlaylistSongs = async (playlistId: string) => {
 
   return songs.map(s => {
     // Inject the permanent order into the song object so the UI can use it
-    return { ...s.song, playlistOrder: s.order || 0 };
+    return { ...cleanSongRecord(s.song), playlistOrder: s.order || 0 };
   });
 };
 
@@ -270,7 +397,7 @@ export const getLocalRecentlyPlayed = async (limit = 10) => {
   const seen = new Set();
   
   while (cursor && items.length < limit) {
-    const song = cursor.value;
+    const song = cleanSongRecord(cursor.value);
     // Fallback unique key logic: handle old IDs with timestamps
     const baseId = song.id.includes('_') ? song.id.substring(0, song.id.lastIndexOf('_')) : song.id;
     const uniqueKey = `${baseId}-${song.title}`; // extra safe deduplication
@@ -285,8 +412,9 @@ export const getLocalRecentlyPlayed = async (limit = 10) => {
 };
 export const addLocalRecentlyPlayed = async (song: Song | any) => {
   const db = await initLibraryDB();
-  const playedAt = song.playedAt || Date.now();
-  await db.put('recentlyPlayed', { ...song, playedAt });
+  const clean = cleanSongRecord(song);
+  const playedAt = clean.playedAt || Date.now();
+  await db.put('recentlyPlayed', { ...clean, playedAt });
 
   const keys = await db.getAllKeysFromIndex('recentlyPlayed', 'by-playedAt');
   if (keys.length > 15) {

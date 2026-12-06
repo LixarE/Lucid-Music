@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, User, Settings, Info, LogOut, ChevronDown } from 'lucide-react';
+import { X, User, Settings, Info, LogOut, ChevronDown, Sparkles } from 'lucide-react';
 import { useSettingsStore } from '@/store/settingsStore';
+import { triggerReindex } from '@/api/hybridSearch';
 import { auth } from '@/lib/firebase';
 import { 
   signInWithEmailAndPassword, 
@@ -37,6 +38,8 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const [savingLocation, setSavingLocation] = useState(false);
   const [locationError, setLocationError] = useState('');
   const [locationSuccess, setLocationSuccess] = useState('');
+  const [reindexing, setReindexing] = useState(false);
+  const [reindexMsg, setReindexMsg] = useState('');
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
@@ -280,6 +283,41 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                 )} />
               </button>
             </div>
+
+            <div className="h-px bg-white/10" />
+
+            {/* Smart Hybrid Search Indexing */}
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex-1">
+                <div className="text-white font-semibold flex items-center gap-2">
+                  <Sparkles size={16} className="text-purple-400" />
+                  Hybrid Semantic Search Index
+                </div>
+                <div className="text-white/40 text-sm mt-0.5">
+                  Local 384-d vector embeddings & typo-tolerant index
+                </div>
+              </div>
+              <button
+                onClick={async () => {
+                  setReindexing(true);
+                  try {
+                    const res = await triggerReindex();
+                    setReindexMsg(`Indexed ${res.indexedCount} tracks!`);
+                    setTimeout(() => setReindexMsg(''), 4000);
+                  } catch {
+                    setReindexMsg('Failed to reindex');
+                  } finally {
+                    setReindexing(false);
+                  }
+                }}
+                disabled={reindexing}
+                className="bg-purple-600/30 hover:bg-purple-600/50 border border-purple-500/40 text-purple-200 px-4 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Sparkles size={14} className={clsx(reindexing && 'animate-spin')} />
+                {reindexing ? 'Indexing...' : 'Re-index Library'}
+              </button>
+            </div>
+            {reindexMsg && <div className="text-purple-300 text-xs mt-1">{reindexMsg}</div>}
           </div>
         </div>
       )}
@@ -290,10 +328,10 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
             <div className="text-3xl font-black text-white tracking-tighter">Lu</div>
           </div>
           <h3 className="text-2xl font-bold text-white mb-1">Lucid Music</h3>
-          <p className="text-brand-400 font-medium mb-6">Version 1.5.0</p>
+          <p className="text-brand-400 font-medium mb-6">Version 1.7.1</p>
           <div className="text-white/40 text-sm max-w-xs space-y-3">
             <p>A beautiful, modern, and open-source music streaming application built for educational purposes.</p>
-            <p>Powered by JioSaavn & YouTube APIs.<br/>Built with React, Vite & Tailwind CSS.</p>
+            <p>Created by Lixar</p>
           </div>
         </div>
       )}

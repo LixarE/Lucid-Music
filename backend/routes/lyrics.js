@@ -4,6 +4,14 @@ const router = express.Router();
 
 const LRCLIB_API = 'https://lrclib.net/api';
 
+function cleanTitle(title) {
+  if (!title) return '';
+  return title
+    .replace(/\s*[\(\[](?:official|music|video|audio|lyric|lyrics|hd|4k|remastered|visualizer|full|version|prod\.).*?[\)\]]/gi, '')
+    .replace(/\s*(?:ft\.|feat\.|featuring)\s+.*$/gi, '')
+    .trim();
+}
+
 // Get synced + plain lyrics
 router.get('/', async (req, res) => {
   try {
@@ -20,13 +28,22 @@ router.get('/', async (req, res) => {
     });
 
     if (response.status === 404) {
-      // Try search as fallback
-      const searchUrl = `${LRCLIB_API}/search?track_name=${encodeURIComponent(track)}&artist_name=${encodeURIComponent(artist)}`;
-      const searchRes = await fetch(searchUrl, {
+      // Try search as fallback with original or cleaned title
+      const cleaned = cleanTitle(track);
+      let searchUrl = `${LRCLIB_API}/search?track_name=${encodeURIComponent(track)}&artist_name=${encodeURIComponent(artist)}`;
+      let searchRes = await fetch(searchUrl, {
         headers: { 'Lrclib-Client': 'Lucid Music App v1.0.0' },
       });
-      if (!searchRes.ok) return res.status(404).json({ error: 'Lyrics not found' });
-      const results = await searchRes.json();
+      let results = searchRes.ok ? await searchRes.json() : [];
+
+      if ((!results || results.length === 0) && cleaned && cleaned !== track) {
+        searchUrl = `${LRCLIB_API}/search?track_name=${encodeURIComponent(cleaned)}&artist_name=${encodeURIComponent(artist)}`;
+        searchRes = await fetch(searchUrl, {
+          headers: { 'Lrclib-Client': 'Lucid Music App v1.0.0' },
+        });
+        results = searchRes.ok ? await searchRes.json() : [];
+      }
+
       if (!results || results.length === 0) return res.status(404).json({ error: 'Lyrics not found' });
 
       const best = results[0];
@@ -67,6 +84,9 @@ router.get('/', async (req, res) => {
 router.get('/search', async (req, res) => {
   try {
     const { q } = req.query;
+    if (!q || typeof q !== 'string') {
+      return res.status(400).json({ error: 'Query required' });
+    }
     const url = `${LRCLIB_API}/search?q=${encodeURIComponent(q)}`;
     const response = await fetch(url, {
       headers: { 'Lrclib-Client': 'Lucid Music App v1.0.0' },

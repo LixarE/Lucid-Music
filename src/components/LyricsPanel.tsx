@@ -4,6 +4,7 @@ import { X, Music } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { usePlayerStore } from '@/store/playerStore';
 import { getLyrics, type Lyrics } from '@/api/lyrics';
+import { decodeHtml } from '@/utils/text';
 
 export function LyricsPanel() {
   const { currentSong, currentTime, showLyrics, toggleLyrics } = usePlayerStore(useShallow(s => ({
@@ -63,7 +64,7 @@ export function LyricsPanel() {
             <div>
               <h3 className="font-bold text-white">Lyrics</h3>
               {currentSong && (
-                <p className="text-white/40 text-sm">{currentSong.title} — {currentSong.artist}</p>
+                <p className="text-white/40 text-sm">{decodeHtml(currentSong.title)} — {decodeHtml(currentSong.artist)}</p>
               )}
             </div>
             <button onClick={toggleLyrics} className="btn-icon w-8 h-8 text-white/50">

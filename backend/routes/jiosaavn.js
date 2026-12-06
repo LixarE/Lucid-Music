@@ -1,6 +1,7 @@
 const express = require('express');
 const fetch = require('node-fetch');
 const CryptoJS = require('crypto-js');
+const { isValidId } = require('../utils/security');
 const router = express.Router();
 
 // Decrypt JioSaavn media URLs
@@ -51,6 +52,26 @@ function toArray(obj) {
   return [];
 }
 
+function decodeHtml(str) {
+  if (!str || typeof str !== 'string') return str || '';
+  let prev = '';
+  let res = str;
+  while (res !== prev && res.includes('&')) {
+    prev = res;
+    res = res
+      .replace(/&amp;/g, '&')
+      .replace(/&quot;/g, '"')
+      .replace(/&#039;/g, "'")
+      .replace(/&apos;/g, "'")
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(parseInt(dec, 10)))
+      .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  }
+  return res.trim();
+}
+
 function transformSong(s) {
   const info = s.more_info || s;
   const encryptedUrl = info.encrypted_media_url || s.encrypted_media_url || '';
@@ -58,9 +79,9 @@ function transformSong(s) {
   return {
     id: s.id,
     source: 'jiosaavn',
-    title: s.title || s.song || s.name || '',
-    artist: info.primary_artists || info.artistMap?.primary_artists?.map(a => a.name).join(', ') || s.subtitle || '',
-    album: info.album || s.album || '',
+    title: decodeHtml(s.title || s.song || s.name || ''),
+    artist: decodeHtml(info.primary_artists || info.artistMap?.primary_artists?.map(a => a.name).join(', ') || s.subtitle || ''),
+    album: decodeHtml(info.album || s.album || ''),
     albumArt: parseImage(s.image),
     duration: parseInt(info.duration || s.duration || 0, 10),
     streamUrl: decryptUrl(encryptedUrl),
@@ -75,8 +96,8 @@ function transformSong(s) {
 function transformPlaylist(p) {
   return {
     id: p.id || p.listid,
-    title: p.title || p.listname || '',
-    subtitle: p.subtitle || p.extra || '',
+    title: decodeHtml(p.title || p.listname || ''),
+    subtitle: decodeHtml(p.subtitle || p.extra || ''),
     image: parseImage(p.image),
     songCount: p.more_info?.song_count || p.songCount || p.songs?.length || 0,
     type: 'playlist'
@@ -84,11 +105,15 @@ function transformPlaylist(p) {
 }
 
 function transformAlbum(a) {
+  const primaryArtists = a.more_info?.artistMap?.primary_artists?.map(x => x.name).filter(Boolean).join(', ');
+  const artistName = decodeHtml(primaryArtists || a.subtitle || a.primary_artists || a.more_info?.music || '');
   return {
     id: a.id || a.albumid,
-    title: a.title || '',
-    subtitle: a.subtitle || a.more_info?.music || '',
+    title: decodeHtml(a.title || ''),
+    artist: artistName,
+    subtitle: artistName,
     image: parseImage(a.image),
+    year: a.year || a.more_info?.year || '',
     type: 'album'
   };
 }
@@ -98,9 +123,11 @@ router.get('/search', async (req, res) => {
   try {
     const { q, type = 'all', page = 1, limit = 20 } = req.query;
     if (!q) return res.status(400).json({ error: 'Query required' });
+    const safePage = Math.max(1, Math.min(100, parseInt(page, 10) || 1));
+    const safeLimit = Math.max(1, Math.min(50, parseInt(limit, 10) || 20));
 
     if (type === 'songs') {
-      const data = await saavnApi('search.getResults', `&q=${encodeURIComponent(q)}&p=${page}&n=${limit}`);
+      const data = await saavnApi('search.getResults', `&q=${encodeURIComponent(q)}&p=${safePage}&n=${safeLimit}`);
       const songs = (data.results || []).map(transformSong);
       return res.json({ songs, total: data.total || 0 });
     }
@@ -118,7 +145,7 @@ router.get('/search', async (req, res) => {
       albums: (albumsData.results || []).map(transformAlbum),
       playlists: (playlistsData.results || []).map(transformPlaylist),
       artists: (artistsData.results || []).map(a => ({
-        id: a.id, title: a.title || a.name || a.role, image: parseImage(a.image), type: 'artist'
+        id: a.id, title: decodeHtml(a.title || a.name || a.role), image: parseImage(a.image), type: 'artist'
       }))
     });
   } catch (err) {
@@ -130,7 +157,8 @@ router.get('/search', async (req, res) => {
 // Get song details
 router.get('/song/:id', async (req, res) => {
   try {
-    const data = await saavnApi('song.getDetails', `&pids=${req.params.id}`);
+    if (!isValidId(req.params.id)) return res.status(400).json({ error: 'Invalid song id' });
+    const data = await saavnApi('song.getDetails', `&pids=${encodeURIComponent(req.params.id)}`);
     const songData = data[req.params.id] || data.songs?.[0];
     if (!songData) return res.status(404).json({ error: 'Song not found' });
     res.json(transformSong(songData));
@@ -185,13 +213,28 @@ router.get('/trending', async (req, res) => {
 // Album details
 router.get('/album/:id', async (req, res) => {
   try {
-    const data = await saavnApi('content.getAlbumDetails', `&albumid=${req.params.id}`);
+    if (!isValidId(req.params.id)) return res.status(400).json({ error: 'Invalid album id' });
+    const data = await saavnApi('content.getAlbumDetails', `&albumid=${encodeURIComponent(req.params.id)}`);
+    const songs = (data.list || data.songs || []).map(transformSong);
+    const primaryArtists = data.more_info?.artistMap?.primary_artists?.map(a => a.name).filter(Boolean).join(', ');
+    const fallbackArtists = data.more_info?.artistMap?.artists?.map(a => a.name).filter(Boolean).join(', ');
+    const artist = decodeHtml(
+      data.primary_artists ||
+      primaryArtists ||
+      data.subtitle ||
+      data.more_info?.music ||
+      fallbackArtists ||
+      songs[0]?.artist ||
+      ''
+    );
     const album = {
       id: data.id || data.albumid,
-      title: data.title,
-      artist: data.primary_artists,
+      title: decodeHtml(data.title || ''),
+      artist,
+      subtitle: artist,
       image: parseImage(data.image),
-      songs: (data.list || data.songs || []).map(transformSong)
+      year: data.year || '',
+      songs
     };
     res.json(album);
   } catch (err) {
@@ -202,10 +245,11 @@ router.get('/album/:id', async (req, res) => {
 // Playlist details
 router.get('/playlist/:id', async (req, res) => {
   try {
-    const data = await saavnApi('playlist.getDetails', `&listid=${req.params.id}`);
+    if (!isValidId(req.params.id)) return res.status(400).json({ error: 'Invalid playlist id' });
+    const data = await saavnApi('playlist.getDetails', `&listid=${encodeURIComponent(req.params.id)}`);
     const playlist = {
       id: data.id || data.listid,
-      title: data.listname || data.title,
+      title: decodeHtml(data.listname || data.title || ''),
       image: parseImage(data.image),
       songs: (data.list || data.songs || []).map(transformSong)
     };
@@ -218,10 +262,24 @@ router.get('/playlist/:id', async (req, res) => {
 // Artist details
 router.get('/artist/:id', async (req, res) => {
   try {
-    const data = await saavnApi('artist.getArtistPageDetails', `&artistId=${req.params.id}&n_song=100&n_album=100`);
+    let artistId = req.params.id;
+    // If not numeric (e.g. artist name), resolve via JioSaavn search
+    if (isNaN(artistId)) {
+      try {
+        const decodedName = decodeURIComponent(artistId).trim();
+        const searchData = await saavnApi('search.getArtistResults', `&q=${encodeURIComponent(decodedName)}&p=1&n=5`);
+        const found = (searchData.results || [])[0];
+        if (found && found.id) {
+          artistId = found.id;
+        }
+      } catch (searchErr) {
+        console.warn('Failed to resolve artist by name:', artistId, searchErr.message);
+      }
+    }
+    const data = await saavnApi('artist.getArtistPageDetails', `&artistId=${encodeURIComponent(artistId)}&n_song=100&n_album=100`);
     const artist = {
-      id: data.artistId || data.id || req.params.id,
-      name: data.name,
+      id: data.artistId || data.id || artistId,
+      name: decodeHtml(data.name || req.params.id || ''),
       image: parseImage(data.image),
       topSongs: toArray(data.topSongs || data.songs).map(transformSong),
       topAlbums: toArray(data.topAlbums || data.albums).map(transformAlbum)

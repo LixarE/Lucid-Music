@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { addPlayEvent, getAllPlayEvents } from '@/lib/trackerDB';
+import { addPlayEvent, addPlayEventsBatch, getAllPlayEvents } from '@/lib/trackerDB';
 import type { PlayEvent } from '@/lib/trackerDB';
 import { db, auth } from '@/lib/firebase';
 import { collection, addDoc, getDocs, query, orderBy } from 'firebase/firestore';
@@ -20,7 +20,13 @@ export const useTrackerStore = create<TrackerState>((set, get) => ({
   loadEvents: async () => {
     set({ isLoading: true });
     try {
-      const localEvents = await getAllPlayEvents();
+      const rawEvents = await getAllPlayEvents();
+      const localEvents = rawEvents.map(e => ({
+        ...e,
+        id: e.id || crypto.randomUUID(),
+        timestamp: typeof e.timestamp === 'number' && !isNaN(e.timestamp) ? e.timestamp : Number(e.timestamp) || Date.now(),
+        listenDuration: Number(e.listenDuration) || 0,
+      }));
       set({ events: localEvents, isLoading: false });
     } catch (err) {
       console.error('Failed to load local tracker events', err);
@@ -69,21 +75,40 @@ export const useTrackerStore = create<TrackerState>((set, get) => ({
       const q = query(historyRef, orderBy('timestamp', 'asc'));
       const snapshot = await getDocs(q);
       
-      const remoteEvents = snapshot.docs.map(doc => doc.data() as PlayEvent);
-      const localEvents = await getAllPlayEvents();
-      
-      const localIds = new Set(localEvents.map(e => e.id));
-      
-      // Merge remote into local (only missing ones)
-      let added = false;
-      for (const re of remoteEvents) {
-        if (!localIds.has(re.id)) {
-          await addPlayEvent(re);
-          added = true;
+      const remoteEvents = snapshot.docs.map(doc => {
+        const data = doc.data() as any;
+        const id = data.id || doc.id || crypto.randomUUID();
+        let ts = data.timestamp;
+        if (ts && typeof ts === 'object' && typeof ts.toMillis === 'function') {
+          ts = ts.toMillis();
+        } else if (ts && typeof ts === 'object' && typeof ts.seconds === 'number') {
+          ts = ts.seconds * 1000;
+        } else if (typeof ts === 'string') {
+          const parsed = new Date(ts).getTime();
+          ts = isNaN(parsed) ? Date.now() : parsed;
+        } else if (typeof ts !== 'number' || isNaN(ts)) {
+          ts = Date.now();
         }
-      }
+
+        return {
+          id,
+          songId: data.songId || '',
+          title: data.title || '',
+          artist: data.artist || '',
+          albumArt: data.albumArt,
+          timestamp: ts,
+          listenDuration: Number(data.listenDuration ?? data.duration ?? 0),
+          source: data.source,
+          sessionId: data.sessionId,
+        } as PlayEvent;
+      });
+
+      const localEvents = await getAllPlayEvents();
+      const localIds = new Set(localEvents.map(e => e.id));
+      const toAdd = remoteEvents.filter(re => !localIds.has(re.id));
       
-      if (added) {
+      if (toAdd.length > 0) {
+        await addPlayEventsBatch(toAdd);
         await get().loadEvents();
       }
     } catch (e) {
