@@ -1,7 +1,5 @@
-import axios from 'axios';
+import { apiClient } from '@/lib/apiConfig';
 import { decodeHtml } from '@/utils/text';
-
-const api = axios.create({ baseURL: 'http://localhost:3001/api' });
 
 export interface LyricLine {
   time: number; // seconds
@@ -19,6 +17,16 @@ export interface Lyrics {
   instrumental: boolean;
 }
 
+interface LyricsApiResponse {
+  trackName: string;
+  artistName: string;
+  albumName?: string;
+  duration?: number;
+  plainLyrics: string | null;
+  syncedLyrics: string | null;
+  instrumental?: boolean;
+}
+
 // Parse LRC format into timed lines
 export function parseLRC(lrc: string): LyricLine[] {
   const lines: LyricLine[] = [];
@@ -27,9 +35,9 @@ export function parseLRC(lrc: string): LyricLine[] {
   for (const raw of lrc.split('\n')) {
     const match = raw.match(lineRegex);
     if (match) {
-      const minutes = parseInt(match[1]);
-      const seconds = parseInt(match[2]);
-      const ms = parseInt(match[3].padEnd(3, '0'));
+      const minutes = parseInt(match[1], 10);
+      const seconds = parseInt(match[2], 10);
+      const ms = parseInt(match[3].padEnd(3, '0'), 10);
       const time = minutes * 60 + seconds + ms / 1000;
       const text = match[4].trim();
       if (text) lines.push({ time, text });
@@ -38,7 +46,12 @@ export function parseLRC(lrc: string): LyricLine[] {
   return lines.sort((a, b) => a.time - b.time);
 }
 
-export const getLyrics = async (track: string, artist: string, album?: string, duration?: number): Promise<Lyrics | null> => {
+export const getLyrics = async (
+  track: string,
+  artist: string,
+  album?: string,
+  duration?: number
+): Promise<Lyrics | null> => {
   try {
     const cleanTrack = decodeHtml(track);
     const cleanArtist = decodeHtml(artist);
@@ -46,7 +59,7 @@ export const getLyrics = async (track: string, artist: string, album?: string, d
     if (album) params.album = decodeHtml(album);
     if (duration) params.duration = duration;
 
-    const { data } = await api.get('/lyrics', { params });
+    const { data } = await apiClient.get<LyricsApiResponse>('/lyrics', { params });
 
     return {
       trackName: data.trackName,

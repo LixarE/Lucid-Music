@@ -1,7 +1,5 @@
-import axios from 'axios';
-import type { Song } from './jiosaavn';
-
-const api = axios.create({ baseURL: 'http://localhost:3001/api' });
+import { apiClient, getFileServeUrl } from '@/lib/apiConfig';
+import type { Song } from '@/types/media';
 
 export interface DownloadedSong extends Song {
   file_path: string;
@@ -11,7 +9,7 @@ export interface DownloadedSong extends Song {
   downloaded_at: number;
   play_count: number;
   last_played: number | null;
-  streamLocalUrl: string; // /api/downloads/stream/:id
+  streamLocalUrl: string;
 }
 
 export interface DownloadStats {
@@ -20,35 +18,44 @@ export interface DownloadStats {
   totalSizeMB: string;
 }
 
+type RawDownloadedRecord = Omit<DownloadedSong, 'streamLocalUrl'> & {
+  streamLocalUrl?: string;
+};
+
 export const getDownloads = async (): Promise<DownloadedSong[]> => {
-  const { data } = await api.get('/downloads');
-  return data.map((d: any) => {
-    // Extract filename from file_path string
-    const filename = d.file_path ? d.file_path.split(/[\\/]/).pop() : `${d.id}.m4a`;
+  const { data } = await apiClient.get<RawDownloadedRecord[]>('/downloads');
+  return data.map(d => {
+    const filename = d.file_path ? d.file_path.split(/[\\/]/).pop() || `${d.id}.m4a` : `${d.id}.m4a`;
     return { ...d, streamLocalUrl: `/files/${filename}` };
   });
 };
 
-export const getDownloadStatus = async (id: string): Promise<{ downloaded: boolean; download: DownloadedSong | null }> => {
-  const { data } = await api.get(`/downloads/status/${id}`);
+export const getDownloadStatus = async (
+  id: string
+): Promise<{ downloaded: boolean; download: DownloadedSong | null }> => {
+  const { data } = await apiClient.get<{ downloaded: boolean; download: DownloadedSong | null }>(
+    `/downloads/status/${id}`
+  );
   return data;
 };
 
 export const getDownloadStats = async (): Promise<DownloadStats> => {
-  const { data } = await api.get('/downloads/stats');
+  const { data } = await apiClient.get<DownloadStats>('/downloads/stats');
   return data;
 };
 
+/** @deprecated Legacy backend trigger; retained for Cards.tsx compatibility until component cleanup pass. */
 export const downloadJioSaavn = async (song: Song): Promise<void> => {
-  await api.post('/downloads/jiosaavn', song);
+  await apiClient.post('/downloads/jiosaavn', song);
 };
 
+/** @deprecated Legacy backend trigger; retained for Cards.tsx compatibility until component cleanup pass. */
 export const downloadYouTube = async (song: Song): Promise<void> => {
-  await api.post('/downloads/youtube', song);
+  await apiClient.post('/downloads/youtube', song);
 };
 
 export const deleteDownload = async (id: string): Promise<void> => {
-  await api.delete(`/downloads/${id}`);
+  await apiClient.delete(`/downloads/${id}`);
 };
 
-export const getStreamUrl = (id: string): string => `/files/${id}.m4a`;
+export const getStreamUrl = (id: string): string => getFileServeUrl(`${id}.m4a`);

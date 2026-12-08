@@ -1,15 +1,35 @@
 const express = require('express');
 const fetch = require('node-fetch');
+const { cleanTrackTitle } = require('../utils/html');
+
 const router = express.Router();
 
 const LRCLIB_API = 'https://lrclib.net/api';
+const LRCLIB_HEADERS = { 'Lrclib-Client': 'Lucid Music App v1.0.0' };
 
-function cleanTitle(title) {
-  if (!title) return '';
-  return title
-    .replace(/\s*[\(\[](?:official|music|video|audio|lyric|lyrics|hd|4k|remastered|visualizer|full|version|prod\.).*?[\)\]]/gi, '')
-    .replace(/\s*(?:ft\.|feat\.|featuring)\s+.*$/gi, '')
-    .trim();
+function formatLyricsPayload(entry) {
+  return {
+    id: entry.id,
+    trackName: entry.trackName,
+    artistName: entry.artistName,
+    albumName: entry.albumName,
+    duration: entry.duration,
+    plainLyrics: entry.plainLyrics || null,
+    syncedLyrics: entry.syncedLyrics || null,
+    hasLyrics: entry.hasLyrics,
+    instrumental: entry.instrumental,
+  };
+}
+
+async function searchLrclibByTrack(trackName, artistName) {
+  const searchUrl = `${LRCLIB_API}/search?track_name=${encodeURIComponent(trackName)}&artist_name=${encodeURIComponent(artistName)}`;
+  const searchRes = await fetch(searchUrl, { headers: LRCLIB_HEADERS });
+  if (!searchRes.ok) {
+    console.warn(`[Lyrics] fallback search returned HTTP ${searchRes.status}`);
+    return [];
+  }
+  const data = await searchRes.json();
+  return Array.isArray(data) ? data : [];
 }
 
 // Get synced + plain lyrics
@@ -22,58 +42,27 @@ router.get('/', async (req, res) => {
     if (album) params.set('album_name', album);
     if (duration) params.set('duration', duration);
 
-    const url = `${LRCLIB_API}/get?${params}`;
-    const response = await fetch(url, {
-      headers: { 'Lrclib-Client': 'Lucid Music App v1.0.0' },
-    });
+    const response = await fetch(`${LRCLIB_API}/get?${params}`, { headers: LRCLIB_HEADERS });
 
     if (response.status === 404) {
-      // Try search as fallback with original or cleaned title
-      const cleaned = cleanTitle(track);
-      let searchUrl = `${LRCLIB_API}/search?track_name=${encodeURIComponent(track)}&artist_name=${encodeURIComponent(artist)}`;
-      let searchRes = await fetch(searchUrl, {
-        headers: { 'Lrclib-Client': 'Lucid Music App v1.0.0' },
-      });
-      let results = searchRes.ok ? await searchRes.json() : [];
+      const cleaned = cleanTrackTitle(track, { stripFeaturing: true });
+      let results = await searchLrclibByTrack(track, artist);
 
-      if ((!results || results.length === 0) && cleaned && cleaned !== track) {
-        searchUrl = `${LRCLIB_API}/search?track_name=${encodeURIComponent(cleaned)}&artist_name=${encodeURIComponent(artist)}`;
-        searchRes = await fetch(searchUrl, {
-          headers: { 'Lrclib-Client': 'Lucid Music App v1.0.0' },
-        });
-        results = searchRes.ok ? await searchRes.json() : [];
+      if (results.length === 0 && cleaned && cleaned !== track) {
+        results = await searchLrclibByTrack(cleaned, artist);
       }
 
-      if (!results || results.length === 0) return res.status(404).json({ error: 'Lyrics not found' });
-
-      const best = results[0];
-      return res.json({
-        id: best.id,
-        trackName: best.trackName,
-        artistName: best.artistName,
-        albumName: best.albumName,
-        duration: best.duration,
-        plainLyrics: best.plainLyrics || null,
-        syncedLyrics: best.syncedLyrics || null, // LRC format
-        hasLyrics: best.hasLyrics,
-        instrumental: best.instrumental,
-      });
+      if (results.length === 0) return res.status(404).json({ error: 'Lyrics not found' });
+      return res.json(formatLyricsPayload(results[0]));
     }
 
-    if (!response.ok) return res.status(response.status).json({ error: 'Lyrics API error' });
+    if (!response.ok) {
+      const msg = await response.text().catch(() => '');
+      return res.status(response.status).json({ error: msg || `Lyrics API error (${response.status})` });
+    }
 
     const data = await response.json();
-    res.json({
-      id: data.id,
-      trackName: data.trackName,
-      artistName: data.artistName,
-      albumName: data.albumName,
-      duration: data.duration,
-      plainLyrics: data.plainLyrics || null,
-      syncedLyrics: data.syncedLyrics || null,
-      hasLyrics: data.hasLyrics,
-      instrumental: data.instrumental,
-    });
+    res.json(formatLyricsPayload(data));
   } catch (err) {
     console.error('Lyrics error:', err.message);
     res.status(500).json({ error: err.message });
@@ -84,13 +73,14 @@ router.get('/', async (req, res) => {
 router.get('/search', async (req, res) => {
   try {
     const { q } = req.query;
-    if (!q || typeof q !== 'string') {
+    if (!q || typeof q !== 'string' || !q.trim()) {
       return res.status(400).json({ error: 'Query required' });
     }
-    const url = `${LRCLIB_API}/search?q=${encodeURIComponent(q)}`;
-    const response = await fetch(url, {
-      headers: { 'Lrclib-Client': 'Lucid Music App v1.0.0' },
-    });
+    const url = `${LRCLIB_API}/search?q=${encodeURIComponent(q.trim())}`;
+    const response = await fetch(url, { headers: LRCLIB_HEADERS });
+    if (!response.ok) {
+      return res.status(response.status).json({ error: `Lyrics search error (${response.status})` });
+    }
     const data = await response.json();
     res.json(data);
   } catch (err) {

@@ -9,6 +9,13 @@ interface MarqueeTextProps {
   delay?: number; // pause at ends in milliseconds (default: 1800)
 }
 
+function getPrefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
 export function MarqueeText({
   text,
   className,
@@ -20,6 +27,7 @@ export function MarqueeText({
   const contentRef = useRef<HTMLSpanElement>(null);
 
   const [isOverflowing, setIsOverflowing] = useState(false);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(getPrefersReducedMotion);
   const [maskStyle, setMaskStyle] = useState<React.CSSProperties>({});
 
   // Interaction refs to avoid state re-renders during animation
@@ -35,6 +43,22 @@ export function MarqueeText({
   const pauseUntilRef = useRef<number>(0);
   const animationFrameRef = useRef<number | null>(null);
   const lastTimeRef = useRef<number>(0);
+
+  // Listen to prefers-reduced-motion changes
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const handleChange = (event: MediaQueryListEvent) => {
+      setPrefersReducedMotion(event.matches);
+    };
+    setPrefersReducedMotion(mediaQuery.matches);
+    mediaQuery.addEventListener('change', handleChange);
+    return () => {
+      mediaQuery.removeEventListener('change', handleChange);
+    };
+  }, []);
 
   // Update mask based on current scroll position
   const updateMask = useCallback((scrollLeft: number, maxScroll: number) => {
@@ -97,15 +121,23 @@ export function MarqueeText({
     };
   }, [displayText, updateMask]);
 
-  // Main animation loop
+  // Main animation loop (skipped when user prefers reduced motion)
   useEffect(() => {
-    if (!isOverflowing) {
+    const container = containerRef.current;
+    const content = contentRef.current;
+
+    if (!isOverflowing || prefersReducedMotion) {
       if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
+      if (resumeTimeoutRef.current) clearTimeout(resumeTimeoutRef.current);
+      if (container && content && prefersReducedMotion) {
+        container.scrollLeft = 0;
+        currentScrollRef.current = 0;
+        const maxScroll = Math.max(0, content.scrollWidth - container.clientWidth);
+        updateMask(0, maxScroll);
+      }
       return;
     }
 
-    const container = containerRef.current;
-    const content = contentRef.current;
     if (!container || !content) return;
 
     // Reset to start on text change
@@ -157,7 +189,7 @@ export function MarqueeText({
       if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
       if (resumeTimeoutRef.current) clearTimeout(resumeTimeoutRef.current);
     };
-  }, [isOverflowing, displayText, speed, delay, updateMask]);
+  }, [isOverflowing, prefersReducedMotion, displayText, speed, delay, updateMask]);
 
   // Schedule auto-scroll resume after user stops manual dragging/scrolling
   const scheduleResume = useCallback(() => {
@@ -233,19 +265,19 @@ export function MarqueeText({
     if (resumeTimeoutRef.current) clearTimeout(resumeTimeoutRef.current);
 
     const onMouseMove = (moveEvent: MouseEvent) => {
-      const container = containerRef.current;
-      const content = contentRef.current;
-      if (!container || !content) return;
+      const containerEl = containerRef.current;
+      const contentEl = contentRef.current;
+      if (!containerEl || !contentEl) return;
 
       const diff = moveEvent.clientX - startXRef.current;
       if (Math.abs(diff) > 4) {
         didDragRef.current = true;
       }
 
-      container.scrollLeft = startScrollLeftRef.current - diff;
-      currentScrollRef.current = container.scrollLeft;
-      const maxScroll = Math.max(0, content.scrollWidth - container.clientWidth);
-      updateMask(container.scrollLeft, maxScroll);
+      containerEl.scrollLeft = startScrollLeftRef.current - diff;
+      currentScrollRef.current = containerEl.scrollLeft;
+      const maxScroll = Math.max(0, contentEl.scrollWidth - containerEl.clientWidth);
+      updateMask(containerEl.scrollLeft, maxScroll);
     };
 
     const onMouseUp = () => {

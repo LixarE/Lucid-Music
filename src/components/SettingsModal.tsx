@@ -1,17 +1,17 @@
 import React, { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { X, User, Settings, Info, LogOut, ChevronDown, Sparkles } from 'lucide-react';
+import { X, User, Settings, Info, LogOut, Sparkles } from 'lucide-react';
 import { useSettingsStore } from '@/store/settingsStore';
 import { triggerReindex } from '@/api/hybridSearch';
 import { auth } from '@/lib/firebase';
-import { 
-  signInWithEmailAndPassword, 
-  createUserWithEmailAndPassword, 
+import {
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
   signOut,
-  onAuthStateChanged
+  onAuthStateChanged,
 } from 'firebase/auth';
 import type { User as FirebaseUser } from 'firebase/auth';
 import clsx from 'clsx';
+import { ModalDialog } from './ModalDialog';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -21,7 +21,7 @@ interface SettingsModalProps {
 export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState<'account' | 'player' | 'about'>('account');
   const [user, setUser] = useState<FirebaseUser | null>(null);
-  
+
   // Auth state
   const [isLogin, setIsLogin] = useState(true);
   const [email, setEmail] = useState('');
@@ -29,9 +29,15 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const { 
-    streamingQuality, downloadQuality, autoplay, downloadLocation,
-    setStreamingQuality, setDownloadQuality, setAutoplay, setDownloadLocation
+  const {
+    streamingQuality,
+    downloadQuality,
+    autoplay,
+    downloadLocation,
+    setStreamingQuality,
+    setDownloadQuality,
+    setAutoplay,
+    setDownloadLocation,
   } = useSettingsStore();
 
   const [localDownloadLocation, setLocalDownloadLocation] = useState(downloadLocation);
@@ -60,9 +66,9 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
     setLocationSuccess('');
     try {
       setDownloadLocation(localDownloadLocation);
-      setLocationSuccess('Saved successfully!');
+      setLocationSuccess('Saved successfully.');
       setTimeout(() => setLocationSuccess(''), 3000);
-    } catch (err: any) {
+    } catch {
       setLocationError('Failed to save settings');
     } finally {
       setSavingLocation(false);
@@ -73,7 +79,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
     e.preventDefault();
     setLoading(true);
     setError('');
-    
+
     try {
       if (isLogin) {
         await signInWithEmailAndPassword(auth, email, password);
@@ -82,8 +88,8 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
       }
       setEmail('');
       setPassword('');
-    } catch (err: any) {
-      setError(err.message || 'Authentication failed');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Authentication failed');
     } finally {
       setLoading(false);
     }
@@ -96,8 +102,6 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
       console.error('Logout error:', err);
     }
   };
-
-  if (!isOpen) return null;
 
   const tabs = [
     { id: 'account' as const, icon: User, label: 'Account' },
@@ -117,72 +121,97 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                   {user.email?.[0].toUpperCase() || 'U'}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <div className="text-white font-semibold text-base truncate">{user.email?.split('@')[0]}</div>
-                  <div className="text-white/40 text-sm truncate">{user.email}</div>
+                  <div className="text-white font-semibold text-base truncate">
+                    {user.email?.split('@')[0]}
+                  </div>
+                  <div className="text-white/55 text-sm truncate">{user.email}</div>
                 </div>
               </div>
-              {/* Logout */}
+              {/* Sign out */}
               <button
+                type="button"
                 onClick={handleLogout}
-                className="w-full flex items-center justify-center gap-3 py-4 px-6 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-400 font-semibold text-base active:scale-95 transition-transform"
+                className="w-full flex items-center justify-center gap-3 py-4 px-6 rounded-2xl bg-red-500/10 hover:bg-red-500/15 border border-red-500/25 text-red-300 font-semibold text-base active:scale-[0.96] transition-all duration-150 ease-out"
               >
-                <LogOut size={20} />
-                Log Out
+                <LogOut size={20} aria-hidden="true" />
+                Sign out
               </button>
             </div>
           ) : (
             <form onSubmit={handleAuth} className="space-y-4">
               <div className="text-center mb-4">
-                <h4 className="text-white font-semibold text-lg">{isLogin ? 'Welcome Back' : 'Create Account'}</h4>
-                <p className="text-white/40 text-sm mt-1">{isLogin ? 'Login to sync your library' : 'Sign up to get started'}</p>
+                <h4 className="text-white font-semibold text-lg">
+                  {isLogin ? 'Welcome Back' : 'Create Account'}
+                </h4>
+                <p className="text-white/55 text-sm mt-1">
+                  {isLogin ? 'Sign in to sync your library' : 'Sign up to get started'}
+                </p>
               </div>
-              
+
               {error && (
-                <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-300 text-sm"
+                >
                   {error}
                 </div>
               )}
-              
+
               <div>
-                <label className="block text-xs font-semibold text-white/50 mb-2 uppercase tracking-wider">Email</label>
+                <label
+                  htmlFor="settings-auth-email"
+                  className="block text-xs font-semibold text-white/55 mb-2 uppercase tracking-wider"
+                >
+                  Email
+                </label>
                 <input
+                  id="settings-auth-email"
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-4 text-white text-base focus:outline-none focus:border-brand-500 transition-colors"
+                  className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3.5 text-white text-base focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/60 focus:border-brand-500 transition-colors"
                   placeholder="you@example.com"
                   autoComplete="email"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-white/50 mb-2 uppercase tracking-wider">Password</label>
+                <label
+                  htmlFor="settings-auth-password"
+                  className="block text-xs font-semibold text-white/55 mb-2 uppercase tracking-wider"
+                >
+                  Password
+                </label>
                 <input
+                  id="settings-auth-password"
                   type="password"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-4 text-white text-base focus:outline-none focus:border-brand-500 transition-colors"
+                  className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3.5 text-white text-base focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/60 focus:border-brand-500 transition-colors"
                   placeholder="••••••••"
-                  autoComplete="current-password"
+                  autoComplete={isLogin ? 'current-password' : 'new-password'}
                 />
               </div>
-              
+
               <button
                 type="submit"
                 disabled={loading}
-                className="btn-primary w-full py-4 text-base font-semibold mt-2 active:scale-95 transition-transform"
+                className="btn-primary w-full justify-center py-4 text-base font-semibold mt-2"
               >
-                {loading ? 'Processing...' : (isLogin ? 'Login' : 'Sign Up')}
+                {loading ? 'Processing...' : isLogin ? 'Sign in' : 'Sign up'}
               </button>
-              
+
               <div className="text-center pt-2">
                 <button
                   type="button"
-                  onClick={() => { setIsLogin(!isLogin); setError(''); }}
-                  className="text-brand-400 text-sm py-2 px-4"
+                  onClick={() => {
+                    setIsLogin(!isLogin);
+                    setError('');
+                  }}
+                  className="text-brand-400 hover:text-brand-300 text-sm py-2 px-4 rounded-lg transition-colors"
                 >
-                  {isLogin ? "Don't have an account? Sign up" : 'Already have an account? Login'}
+                  {isLogin ? "Don't have an account? Sign up" : 'Already have an account? Sign in'}
                 </button>
               </div>
             </form>
@@ -195,17 +224,19 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
           <div className="bg-white/5 rounded-2xl p-5 border border-white/10 space-y-6">
             {/* Streaming Quality */}
             <div>
-              <label className="block text-sm font-semibold text-white mb-3">Streaming Quality</label>
+              <span className="block text-sm font-semibold text-white mb-3">Streaming Quality</span>
               <div className="grid grid-cols-3 gap-2">
                 {(['320kbps', '160kbps', '96kbps'] as const).map(q => (
                   <button
                     key={q}
+                    type="button"
+                    aria-pressed={streamingQuality === q}
                     onClick={() => setStreamingQuality(q)}
                     className={clsx(
-                      'py-3 px-2 rounded-xl text-sm font-semibold transition-all active:scale-95',
+                      'py-3 px-2 rounded-xl text-sm font-semibold whitespace-pre-line leading-tight active:scale-[0.96] transition-all duration-150 ease-out tabular-nums',
                       streamingQuality === q
                         ? 'bg-brand-500 text-white shadow-glow-sm'
-                        : 'bg-black/40 text-white/60'
+                        : 'bg-black/40 text-white/65 hover:text-white hover:bg-black/60'
                     )}
                   >
                     {q.replace('kbps', '\nkbps')}
@@ -213,20 +244,22 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                 ))}
               </div>
             </div>
-            
+
             {/* Download Quality */}
             <div>
-              <label className="block text-sm font-semibold text-white mb-3">Download Quality</label>
+              <span className="block text-sm font-semibold text-white mb-3">Download Quality</span>
               <div className="grid grid-cols-3 gap-2">
                 {(['320kbps', '160kbps', '96kbps'] as const).map(q => (
                   <button
                     key={q}
+                    type="button"
+                    aria-pressed={downloadQuality === q}
                     onClick={() => setDownloadQuality(q)}
                     className={clsx(
-                      'py-3 px-2 rounded-xl text-sm font-semibold transition-all active:scale-95',
+                      'py-3 px-2 rounded-xl text-sm font-semibold whitespace-pre-line leading-tight active:scale-[0.96] transition-all duration-150 ease-out tabular-nums',
                       downloadQuality === q
                         ? 'bg-brand-500 text-white shadow-glow-sm'
-                        : 'bg-black/40 text-white/60'
+                        : 'bg-black/40 text-white/65 hover:text-white hover:bg-black/60'
                     )}
                   >
                     {q.replace('kbps', '\nkbps')}
@@ -239,48 +272,72 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
 
             {/* Download Location */}
             <div>
-              <label className="block text-sm font-semibold text-white mb-2">Download Location</label>
-              <div className="text-white/40 text-xs mb-3">Absolute path on your device (e.g. C:\Music)</div>
+              <label
+                htmlFor="settings-download-location"
+                className="block text-sm font-semibold text-white mb-2"
+              >
+                Download Location
+              </label>
+              <div className="text-white/55 text-xs mb-3">
+                Absolute path on your device (e.g. C:\Music)
+              </div>
               <div className="flex gap-2">
                 <input
+                  id="settings-download-location"
                   type="text"
                   value={localDownloadLocation}
                   onChange={(e) => setLocalDownloadLocation(e.target.value)}
                   placeholder="Leave empty for default"
-                  className="flex-1 bg-black/40 border border-white/10 rounded-xl px-4 py-2 text-white text-sm focus:outline-none focus:border-brand-500 transition-colors"
+                  className="flex-1 bg-black/40 border border-white/10 rounded-xl px-4 py-2 text-white text-base sm:text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/60 focus:border-brand-500 transition-colors"
                 />
                 <button
+                  type="button"
                   onClick={handleSaveLocation}
                   disabled={savingLocation}
-                  className="bg-brand-500 hover:bg-brand-400 text-white px-4 py-2 rounded-xl text-sm font-semibold transition-colors disabled:opacity-50"
+                  className="bg-brand-500 hover:bg-brand-400 text-white px-4 py-2 rounded-xl text-sm font-semibold active:scale-[0.96] transition-all duration-150 ease-out disabled:opacity-50"
                 >
                   {savingLocation ? '...' : 'Save'}
                 </button>
               </div>
-              {locationError && <div className="text-red-400 text-xs mt-2">{locationError}</div>}
-              {locationSuccess && <div className="text-green-400 text-xs mt-2">{locationSuccess}</div>}
+              {locationError && (
+                <div role="alert" className="text-red-300 text-xs mt-2">
+                  {locationError}
+                </div>
+              )}
+              {locationSuccess && (
+                <div role="status" className="text-emerald-300 text-xs mt-2">
+                  {locationSuccess}
+                </div>
+              )}
             </div>
 
             <div className="h-px bg-white/10" />
 
-            {/* Auto Play Toggle */}
+            {/* Auto play Toggle */}
             <div className="flex items-center justify-between gap-4">
               <div className="flex-1">
-                <div className="text-white font-semibold">Auto Play</div>
-                <div className="text-white/40 text-sm mt-0.5">Keep playing similar songs when queue ends</div>
+                <div className="text-white font-semibold">Auto play</div>
+                <div className="text-white/55 text-sm mt-0.5">
+                  Keep playing similar songs when queue ends
+                </div>
               </div>
               <button
+                type="button"
+                role="switch"
+                aria-checked={autoplay}
+                aria-label="Auto play"
                 onClick={() => setAutoplay(!autoplay)}
                 className={clsx(
                   'w-14 h-7 rounded-full transition-colors relative flex-shrink-0',
                   autoplay ? 'bg-brand-500' : 'bg-white/20'
                 )}
-                aria-label={`Auto play: ${autoplay ? 'on' : 'off'}`}
               >
-                <div className={clsx(
-                  'w-5 h-5 rounded-full bg-white absolute top-1 transition-all shadow-sm',
-                  autoplay ? 'left-8' : 'left-1'
-                )} />
+                <div
+                  className={clsx(
+                    'w-5 h-5 rounded-full bg-white absolute top-1 transition-all shadow-sm',
+                    autoplay ? 'left-8' : 'left-1'
+                  )}
+                />
               </button>
             </div>
 
@@ -290,14 +347,15 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
             <div className="flex items-center justify-between gap-4">
               <div className="flex-1">
                 <div className="text-white font-semibold flex items-center gap-2">
-                  <Sparkles size={16} className="text-purple-400" />
-                  Hybrid Semantic Search Index
+                  <Sparkles size={16} className="text-purple-400" aria-hidden="true" />
+                  <span>Hybrid Semantic Search Index</span>
                 </div>
-                <div className="text-white/40 text-sm mt-0.5">
+                <div className="text-white/55 text-sm mt-0.5">
                   Local 384-d vector embeddings & typo-tolerant index
                 </div>
               </div>
               <button
+                type="button"
                 onClick={async () => {
                   setReindexing(true);
                   try {
@@ -311,13 +369,21 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                   }
                 }}
                 disabled={reindexing}
-                className="bg-purple-600/30 hover:bg-purple-600/50 border border-purple-500/40 text-purple-200 px-4 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-1.5 disabled:opacity-50"
+                className="bg-purple-600/30 hover:bg-purple-600/50 border border-purple-500/40 text-purple-200 px-4 py-2 rounded-xl text-sm font-semibold active:scale-[0.96] transition-all duration-150 ease-out flex items-center gap-1.5 disabled:opacity-50"
               >
-                <Sparkles size={14} className={clsx(reindexing && 'animate-spin')} />
+                <Sparkles
+                  size={14}
+                  className={clsx(reindexing && 'animate-spin')}
+                  aria-hidden="true"
+                />
                 {reindexing ? 'Indexing...' : 'Re-index Library'}
               </button>
             </div>
-            {reindexMsg && <div className="text-purple-300 text-xs mt-1">{reindexMsg}</div>}
+            {reindexMsg && (
+              <div role="status" className="text-purple-300 text-xs mt-1">
+                {reindexMsg}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -328,9 +394,11 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
             <div className="text-3xl font-black text-white tracking-tighter">Lu</div>
           </div>
           <h3 className="text-2xl font-bold text-white mb-1">Lucid Music</h3>
-          <p className="text-brand-400 font-medium mb-6">Version 1.7.1</p>
-          <div className="text-white/40 text-sm max-w-xs space-y-3">
-            <p>A beautiful, modern, and open-source music streaming application built for educational purposes.</p>
+          <p className="text-brand-400 font-medium mb-6">Version 1.7.2</p>
+          <div className="text-white/55 text-sm max-w-xs space-y-3">
+            <p>
+              A beautiful, modern, and open-source music streaming application built for educational purposes.
+            </p>
             <p>Created by Lixar</p>
           </div>
         </div>
@@ -339,110 +407,95 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   );
 
   return (
-    <AnimatePresence>
-      <div className="fixed inset-0 z-[150] flex items-end lg:items-center justify-center">
-        {/* Backdrop */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-          onClick={onClose}
-        />
-
-        {/* ── Desktop Modal (centered) ── */}
-        <motion.div
-          initial={{ opacity: 0, scale: 0.95, y: 20 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.95, y: 20 }}
-          className="relative w-full max-w-2xl bg-surface-50 border border-white/10 rounded-2xl shadow-2xl overflow-hidden hidden lg:flex flex-col max-h-[85vh]"
-        >
-          {/* Header */}
-          <div className="flex items-center justify-between p-6 border-b border-white/5">
-            <h2 className="text-xl font-bold text-white">Settings</h2>
-            <button onClick={onClose} className="btn-icon text-white/50 hover:text-white">
-              <X size={20} />
-            </button>
-          </div>
-
-          <div className="flex flex-1 min-h-0">
-            {/* Sidebar */}
-            <div className="w-48 bg-black/20 p-4 space-y-2 border-r border-white/5 flex-shrink-0">
-              {tabs.map(({ id, icon: Icon, label }) => (
-                <button
-                  key={id}
-                  onClick={() => setActiveTab(id)}
-                  className={clsx(
-                    'w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all',
-                    activeTab === id ? 'bg-brand-500/20 text-brand-400' : 'text-white/60 hover:bg-white/5 hover:text-white'
-                  )}
-                >
-                  <Icon size={18} />
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            {/* Content */}
-            <div className="flex-1 p-6 overflow-y-auto no-scrollbar">
-              {tabContent}
-            </div>
-          </div>
-        </motion.div>
-
-        {/* ── Mobile Bottom Sheet ── */}
-        <motion.div
-          initial={{ y: '100%' }}
-          animate={{ y: 0 }}
-          exit={{ y: '100%' }}
-          transition={{ type: 'spring', damping: 30, stiffness: 300 }}
-          className="relative w-full bg-surface-50 border-t border-white/10 rounded-t-3xl shadow-2xl lg:hidden flex flex-col"
-          style={{
-            marginBottom: 'calc(var(--player-height) + var(--nav-height))',
-            maxHeight: 'calc(85vh - var(--player-height) - var(--nav-height))',
-          }}
-        >
-          {/* Drag Handle */}
-          <div className="flex justify-center pt-3 pb-1 flex-shrink-0">
-            <div className="w-10 h-1 rounded-full bg-white/20" />
-          </div>
-
-          {/* Mobile Header */}
-          <div className="flex items-center justify-between px-5 pb-3 pt-1 flex-shrink-0">
-            <h2 className="text-lg font-bold text-white">Settings</h2>
-            <button
-              onClick={onClose}
-              className="w-9 h-9 flex items-center justify-center rounded-full bg-white/10 text-white/70 active:bg-white/20 transition-colors"
-            >
-              <X size={18} />
-            </button>
-          </div>
-
-          {/* Mobile Tab Bar — horizontal pills */}
-          <div className="flex gap-2 px-5 pb-4 flex-shrink-0 overflow-x-auto no-scrollbar">
-            {tabs.map(({ id, icon: Icon, label }) => (
-              <button
-                key={id}
-                onClick={() => setActiveTab(id)}
-                className={clsx(
-                  'flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-semibold whitespace-nowrap transition-all flex-shrink-0 active:scale-95',
-                  activeTab === id
-                    ? 'bg-brand-500 text-white shadow-glow-sm'
-                    : 'bg-white/8 text-white/60 border border-white/10'
-                )}
-              >
-                <Icon size={15} />
-                {label}
-              </button>
-            ))}
-          </div>
-
-          {/* Mobile Content */}
-          <div className="flex-1 overflow-y-auto px-5 pb-10 min-h-0 no-scrollbar">
-            {tabContent}
-          </div>
-        </motion.div>
+    <ModalDialog
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      title="Settings"
+      description="Manage account, playback quality, downloads, and app info"
+      variant="responsive-sheet"
+      zIndexClassName="z-[150]"
+      contentClassName="w-full lg:max-w-2xl bg-surface-50 border-t lg:border border-white/10 rounded-t-3xl lg:rounded-2xl shadow-2xl overflow-hidden flex flex-col mb-[calc(var(--player-height)+var(--nav-height))] lg:mb-0 max-h-[calc(85dvh-var(--player-height)-var(--nav-height))] lg:max-h-[85dvh]"
+    >
+      {/* Mobile Drag Handle */}
+      <div className="flex justify-center pt-3 pb-1 flex-shrink-0 lg:hidden">
+        <div className="w-10 h-1 rounded-full bg-white/20" />
       </div>
-    </AnimatePresence>
+
+      {/* Header */}
+      <div className="flex items-center justify-between px-5 pb-3 pt-1 lg:p-6 lg:border-b lg:border-white/10 flex-shrink-0">
+        <h2 className="text-lg lg:text-xl font-bold text-white">Settings</h2>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close settings"
+          className="w-9 h-9 flex items-center justify-center rounded-full bg-white/10 lg:bg-white/5 hover:bg-white/15 text-white/70 hover:text-white active:scale-[0.96] transition-all duration-150 ease-out"
+        >
+          <X size={18} aria-hidden="true" />
+        </button>
+      </div>
+
+      {/* Mobile Tab Bar — horizontal pills */}
+      <div
+        role="tablist"
+        aria-label="Settings sections"
+        className="flex gap-2 px-5 pb-4 flex-shrink-0 overflow-x-auto no-scrollbar lg:hidden"
+      >
+        {tabs.map(({ id, icon: Icon, label }) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === id}
+            onClick={() => setActiveTab(id)}
+            className={clsx(
+              'flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-semibold whitespace-nowrap active:scale-[0.96] transition-all duration-150 ease-out flex-shrink-0',
+              activeTab === id
+                ? 'bg-brand-500 text-white shadow-glow-sm'
+                : 'bg-white/10 text-white/70 border border-white/10 hover:text-white'
+            )}
+          >
+            <Icon size={15} aria-hidden="true" />
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {/* Desktop split + content */}
+      <div className="flex flex-1 min-h-0">
+        {/* Desktop Sidebar */}
+        <div
+          role="tablist"
+          aria-label="Settings sections"
+          aria-orientation="vertical"
+          className="hidden lg:block w-48 bg-black/20 p-4 space-y-2 border-r border-white/10 flex-shrink-0"
+        >
+          {tabs.map(({ id, icon: Icon, label }) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === id}
+              onClick={() => setActiveTab(id)}
+              className={clsx(
+                'w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all',
+                activeTab === id
+                  ? 'bg-brand-500/20 text-brand-400'
+                  : 'text-white/60 hover:bg-white/5 hover:text-white'
+              )}
+            >
+              <Icon size={18} aria-hidden="true" />
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {/* Scrollable Content */}
+        <div className="flex-1 overflow-y-auto overscroll-contain px-5 pb-10 lg:p-6 min-h-0 no-scrollbar">
+          {tabContent}
+        </div>
+      </div>
+    </ModalDialog>
   );
 }

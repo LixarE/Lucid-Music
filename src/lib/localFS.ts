@@ -7,7 +7,7 @@ declare global {
     electronAPI?: {
       readDir: (path: string) => Promise<string[]>;
       readFile: (path: string) => Promise<string | null>;
-      writeFile: (path: string, data: any, encoding?: string) => Promise<boolean>;
+      writeFile: (path: string, data: string, encoding?: string) => Promise<boolean>;
       deleteFile: (path: string) => Promise<boolean>;
       getHomeDir: () => Promise<string>;
       platform: string;
@@ -21,24 +21,31 @@ export const isAndroid = () => Capacitor.isNativePlatform();
 export const getDownloadDir = async (customPath?: string): Promise<string> => {
   const storePath = useSettingsStore.getState().downloadLocation;
   const path = customPath || storePath;
-  
+
   if (isElectron()) {
     if (path) return path;
     const home = await window.electronAPI!.getHomeDir();
     return `${home}/Luids/offline`;
   } else {
-    return 'Luids/offline'; 
+    return 'Luids/offline';
   }
 };
 
 function assertSafeSingleFileName(fileName: string): string {
-  if (!fileName || typeof fileName !== 'string' || fileName.includes('/') || fileName.includes('\\') || fileName.includes('..') || fileName.includes('\0')) {
+  if (
+    !fileName ||
+    typeof fileName !== 'string' ||
+    fileName.includes('/') ||
+    fileName.includes('\\') ||
+    fileName.includes('..') ||
+    fileName.includes('\0')
+  ) {
     throw new Error('Invalid filename');
   }
   return fileName;
 }
 
-export const saveFile = async (fileName: string, data: string, dirPath: string, isBase64: boolean = false) => {
+export const saveFile = async (fileName: string, data: string, dirPath: string, isBase64 = false) => {
   const safeName = assertSafeSingleFileName(fileName);
   if (isElectron()) {
     const fullPath = `${dirPath}/${safeName}`;
@@ -47,16 +54,16 @@ export const saveFile = async (fileName: string, data: string, dirPath: string, 
   } else {
     await Filesystem.writeFile({
       path: `${dirPath}/${safeName}`,
-      data: data,
+      data,
       directory: Directory.Documents,
       encoding: isBase64 ? undefined : Encoding.UTF8,
-      recursive: true
+      recursive: true,
     });
     return true;
   }
 };
 
-export const readFile = async (fileName: string, dirPath: string, isBase64: boolean = false) => {
+export const readFile = async (fileName: string, dirPath: string, isBase64 = false) => {
   const safeName = assertSafeSingleFileName(fileName);
   if (isElectron()) {
     const fullPath = `${dirPath}/${safeName}`;
@@ -65,7 +72,7 @@ export const readFile = async (fileName: string, dirPath: string, isBase64: bool
     const res = await Filesystem.readFile({
       path: `${dirPath}/${safeName}`,
       directory: Directory.Documents,
-      encoding: isBase64 ? undefined : Encoding.UTF8
+      encoding: isBase64 ? undefined : Encoding.UTF8,
     });
     return res.data;
   }
@@ -79,7 +86,7 @@ export const deleteFile = async (fileName: string, dirPath: string) => {
   } else {
     await Filesystem.deleteFile({
       path: `${dirPath}/${safeName}`,
-      directory: Directory.Documents
+      directory: Directory.Documents,
     });
     return true;
   }
@@ -92,10 +99,10 @@ export const readDir = async (dirPath: string): Promise<string[]> => {
     try {
       const res = await Filesystem.readdir({
         path: dirPath,
-        directory: Directory.Documents
+        directory: Directory.Documents,
       });
-      return res.files.map((f: any) => f.name || f); 
-    } catch(e) {
+      return res.files.map(f => (typeof f === 'string' ? f : f.name));
+    } catch {
       return [];
     }
   }
@@ -110,7 +117,7 @@ export const getAudioBlobUrl = async (fileName: string, dirPath: string): Promis
     if (isAndroid()) {
       const res = await Filesystem.getUri({
         path: `${dirPath}/${fileName}`,
-        directory: Directory.Documents
+        directory: Directory.Documents,
       });
       return Capacitor.convertFileSrc(res.uri);
     }
@@ -175,11 +182,13 @@ export const getFileUrl = async (fileName: string, dirPath: string): Promise<str
     try {
       const blobUrl = await getAudioBlobUrl(fileName, dirPath);
       if (blobUrl) return blobUrl;
-    } catch {}
+    } catch {
+      // fall through to Capacitor file URI
+    }
 
     const res = await Filesystem.getUri({
       path: `${dirPath}/${fileName}`,
-      directory: Directory.Documents
+      directory: Directory.Documents,
     });
     return Capacitor.convertFileSrc(res.uri);
   }

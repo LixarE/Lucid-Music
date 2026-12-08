@@ -1,12 +1,13 @@
 import React, { useEffect } from 'react';
 import { HashRouter, Routes, Route } from 'react-router-dom';
-import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
-import { AnimatePresence, motion } from 'framer-motion';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { AnimatePresence, MotionConfig } from 'framer-motion';
 import { Sidebar, BottomNav } from '@/components/Navigation';
 import { Player } from '@/components/Player';
 import { LyricsPanel } from '@/components/LyricsPanel';
 import { QueuePanel } from '@/components/QueuePanel';
 import { AudioEngine } from '@/components/AudioEngine';
+import { ToastContainer } from '@/components/ToastContainer';
 import { HomePage } from '@/pages/Home';
 import { SearchPage } from '@/pages/Search';
 import { LibraryPage } from '@/pages/Library';
@@ -29,13 +30,11 @@ import { useTrackerStore } from '@/store/trackerStore';
 import { useDownloadStore } from '@/store/downloadStore';
 import { auth } from '@/lib/firebase';
 import { onAuthStateChanged } from 'firebase/auth';
-
 import { queryClient } from '@/lib/queryClient';
 import { useMobileBackButton } from '@/hooks/useMobileBackButton';
 
 function AppContent() {
-  const queryClient = useQueryClient();
-  const { loadLibrary } = useLibraryStore();
+  const loadLibrary = useLibraryStore(s => s.loadLibrary);
   useMobileBackButton();
 
   useEffect(() => {
@@ -43,18 +42,16 @@ function AppContent() {
     useTrackerStore.getState().loadEvents();
     useDownloadStore.getState().initDownloads();
 
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+    const unsubscribe = onAuthStateChanged(auth, async user => {
       if (user) {
         useTrackerStore.getState().syncFromFirebase();
-        
-        // Sync cloud library to local indexedDB, then update Zustand state
+
         const { syncNonRealtimeData, setupRealtimeSync } = await import('@/lib/librarySync');
         await syncNonRealtimeData();
         setupRealtimeSync(() => {
           useLibraryStore.getState().loadLibrary();
         });
-        
-        // Invalidate react-query cache to refresh recent/history
+
         queryClient.invalidateQueries();
       } else {
         const { cleanupRealtimeSync } = await import('@/lib/librarySync');
@@ -64,78 +61,65 @@ function AppContent() {
 
     return () => {
       unsubscribe();
-      import('@/lib/librarySync').then(m => m.cleanupRealtimeSync()).catch(() => {});
+      import('@/lib/librarySync')
+        .then(m => m.cleanupRealtimeSync())
+        .catch(() => {});
     };
-  }, []);
+  }, [loadLibrary]);
 
   return (
-    <div className="relative h-dvh bg-surface-0 flex flex-col overflow-hidden">
-      {/* Hidden audio engine */}
+    <div className="relative h-dvh min-h-[100dvh] bg-surface-0 overflow-hidden flex flex-col lg:grid lg:grid-cols-[var(--sidebar-width)_minmax(0,1fr)] lg:grid-rows-[1fr_var(--player-height)]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[400] focus:px-4 focus:py-2 focus:rounded-xl focus:bg-brand-500 focus:text-white focus:font-semibold focus:text-sm focus:shadow-glow"
+      >
+        Skip to main content
+      </a>
+
+      {/* Hidden audio engine & global modals */}
       <AudioEngine />
       <AddToPlaylistModal />
       <SongCreditsModal />
       <DownloadQueueModal />
 
-      {/* Desktop layout */}
-      <div className="hidden lg:grid relative z-10" style={{ gridTemplateColumns: 'var(--sidebar-width) 1fr', gridTemplateRows: '1fr var(--player-height)', height: '100dvh' }}>
+      {/* Desktop sidebar (grid col 1, row 1) */}
+      <div className="hidden lg:block lg:row-start-1 lg:col-start-1 relative z-10 h-full overflow-hidden">
         <Sidebar />
-        <main className="overflow-hidden flex flex-col" style={{ gridRow: '1', gridColumn: '2' }}>
-          <div className="flex-1 overflow-hidden">
-            <AnimatePresence mode="wait">
-              <Routes>
-                <Route path="/" element={<HomePage />} />
-                <Route path="/search" element={<SearchPage />} />
-                <Route path="/library" element={<LibraryPage />} />
-                <Route path="/downloads" element={<DownloadsPage />} />
-                <Route path="/tracker" element={<Tracker />} />
-                <Route path="/album/:id" element={<AlbumPage />} />
-                <Route path="/playlist/:id" element={<PlaylistPage />} />
-                <Route path="/local-playlist/:id" element={<LocalPlaylistPage />} />
-                <Route path="/artist/:id" element={<ArtistPage />} />
-                <Route path="/youtube/channel/:id" element={<YouTubeChannelPage />} />
-                <Route path="/youtube/playlist/:id" element={<YouTubePlaylistPage />} />
-                <Route path="/ytmusic/album/:id" element={<YTMusicAlbumPage />} />
-                <Route path="/ytmusic/artist/:id" element={<YTMusicArtistPage />} />
-                <Route path="/ytmusic/playlist/:id" element={<YTMusicPlaylistPage />} />
-              </Routes>
-            </AnimatePresence>
-          </div>
-        </main>
-        {/* Player spans full width on bottom */}
-        <div style={{ gridColumn: '1 / -1' }}>
-          <Player />
-        </div>
       </div>
 
-      {/* Mobile layout */}
-      <div
-        className="lg:hidden relative z-10 flex flex-col"
-        style={{ height: '100dvh', paddingBottom: 'calc(var(--player-height) + var(--nav-height) + env(safe-area-inset-bottom, 0px))' }}
+      {/* Unified main content */}
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="relative z-10 flex-1 min-h-0 overflow-hidden flex flex-col pb-[calc(var(--player-height)+var(--nav-height)+env(safe-area-inset-bottom,0px))] lg:pb-0 lg:row-start-1 lg:col-start-2 outline-none"
       >
-        <main className="flex-1 overflow-hidden">
-          <Routes>
-            <Route path="/" element={<HomePage />} />
-            <Route path="/search" element={<SearchPage />} />
-            <Route path="/library" element={<LibraryPage />} />
-            <Route path="/downloads" element={<DownloadsPage />} />
-            <Route path="/tracker" element={<Tracker />} />
-            <Route path="/album/:id" element={<AlbumPage />} />
-            <Route path="/playlist/:id" element={<PlaylistPage />} />
-            <Route path="/local-playlist/:id" element={<LocalPlaylistPage />} />
-            <Route path="/artist/:id" element={<ArtistPage />} />
-            <Route path="/youtube/channel/:id" element={<YouTubeChannelPage />} />
-            <Route path="/youtube/playlist/:id" element={<YouTubePlaylistPage />} />
-            <Route path="/ytmusic/album/:id" element={<YTMusicAlbumPage />} />
-            <Route path="/ytmusic/artist/:id" element={<YTMusicArtistPage />} />
-            <Route path="/ytmusic/playlist/:id" element={<YTMusicPlaylistPage />} />
-          </Routes>
-        </main>
-      </div>
+        <div className="flex-1 min-h-0 overflow-hidden">
+          <AnimatePresence mode="wait">
+            <Routes>
+              <Route path="/" element={<HomePage />} />
+              <Route path="/search" element={<SearchPage />} />
+              <Route path="/library" element={<LibraryPage />} />
+              <Route path="/downloads" element={<DownloadsPage />} />
+              <Route path="/tracker" element={<Tracker />} />
+              <Route path="/album/:id" element={<AlbumPage />} />
+              <Route path="/playlist/:id" element={<PlaylistPage />} />
+              <Route path="/local-playlist/:id" element={<LocalPlaylistPage />} />
+              <Route path="/artist/:id" element={<ArtistPage />} />
+              <Route path="/youtube/channel/:id" element={<YouTubeChannelPage />} />
+              <Route path="/youtube/playlist/:id" element={<YouTubePlaylistPage />} />
+              <Route path="/ytmusic/album/:id" element={<YTMusicAlbumPage />} />
+              <Route path="/ytmusic/artist/:id" element={<YTMusicArtistPage />} />
+              <Route path="/ytmusic/playlist/:id" element={<YTMusicPlaylistPage />} />
+            </Routes>
+          </AnimatePresence>
+        </div>
+      </main>
 
-      {/* Fixed bottom: Player sits ABOVE the bottom nav */}
-      <div className="lg:hidden fixed left-0 right-0 z-40" style={{ bottom: 'var(--nav-height)' }}>
+      {/* Single Player mount: fixed above BottomNav on mobile, grid row 2 full-width on desktop */}
+      <div className="fixed left-0 right-0 bottom-[var(--nav-height)] z-40 lg:static lg:col-span-full lg:row-start-2 lg:z-10">
         <Player />
       </div>
+
       <BottomNav />
 
       {/* Sliding panels */}
@@ -143,16 +127,20 @@ function AppContent() {
         <LyricsPanel />
         <QueuePanel />
       </div>
+
+      <ToastContainer />
     </div>
   );
 }
 
 export default function App() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <HashRouter>
-        <AppContent />
-      </HashRouter>
-    </QueryClientProvider>
+    <MotionConfig reducedMotion="user">
+      <QueryClientProvider client={queryClient}>
+        <HashRouter>
+          <AppContent />
+        </HashRouter>
+      </QueryClientProvider>
+    </MotionConfig>
   );
 }

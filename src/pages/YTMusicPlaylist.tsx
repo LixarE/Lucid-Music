@@ -3,13 +3,15 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { getYTMusicPlaylist } from '@/api/ytmusic';
 import { SongCard, SkeletonCard } from '@/components/Cards';
+import { FALLBACK_ART } from '@/components/ArtworkImage';
 import { ArrowLeft, Play, Clock, Heart, Download, Check } from 'lucide-react';
 import { usePlayerStore } from '@/store/playerStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useDownloadStore } from '@/store/downloadStore';
+import { useToastStore } from '@/store/toastStore';
 import { motion } from 'framer-motion';
 import { decodeHtml } from '@/utils/text';
-import { FALLBACK_ART } from '@/lib/imageUtils';
+import type { Song } from '@/types/media';
 
 export function YTMusicPlaylistPage() {
   const { id } = useParams<{ id: string }>();
@@ -29,7 +31,9 @@ export function YTMusicPlaylistPage() {
   const isSaved = playlist ? playlists.some(p => p.id === `ytm_${id}` || p.name === (playlist.title || playlist.name)) : false;
 
   const handlePlayAll = () => {
-    if (playlist?.songs?.length > 0) playSong(playlist.songs[0], playlist.songs);
+    if ((playlist?.songs?.length ?? 0) > 0 && playlist?.songs) {
+      playSong(playlist.songs[0], playlist.songs);
+    }
   };
 
   const handleToggleSave = async () => {
@@ -67,7 +71,12 @@ export function YTMusicPlaylistPage() {
   if (isError || !playlist) {
     return (
       <div className="p-6 flex flex-col items-center justify-center min-h-[50vh] text-center">
-        <button onClick={() => navigate(-1)} className="btn-icon bg-white/5 w-10 h-10 rounded-full mb-6 self-start">
+        <button
+          type="button"
+          aria-label="Go back"
+          onClick={() => navigate(-1)}
+          className="btn-icon bg-white/5 w-10 h-10 rounded-full mb-6 self-start"
+        >
           <ArrowLeft size={20} />
         </button>
         <p className="text-white/60">Playlist not found</p>
@@ -76,27 +85,23 @@ export function YTMusicPlaylistPage() {
   }
 
   const coverImg = playlist.image || playlist.thumbnail || playlist.coverArt || FALLBACK_ART;
-  const playlistSongs = (playlist.songs || []).map((s: any) => ({
+  const playlistTitle = decodeHtml(playlist.title || playlist.name) || 'Playlist cover';
+  const playlistSongs: Song[] = (playlist.songs || []).map((s: Song) => ({
     ...s,
     source: 'ytmusic' as const,
     albumArt: s.albumArt || coverImg,
   }));
-  const allDownloaded = playlistSongs.length > 0 && playlistSongs.every((s: any) => downloadedIds.has(s.id));
-  const isPlaylistDownloading = isDownloading && playlistSongs.some((s: any) => downloadingSong?.id === s.id || downloadQueue.some(q => q.id === s.id));
+  const allDownloaded = playlistSongs.length > 0 && playlistSongs.every((s: Song) => downloadedIds.has(s.id));
+  const isPlaylistDownloading = isDownloading && playlistSongs.some((s: Song) => downloadingSong?.id === s.id || downloadQueue.some(q => q.id === s.id));
 
   const handleDownloadAll = () => {
-    const toDownload = playlistSongs.filter((s: any) => !downloadedIds.has(s.id));
+    const toDownload = playlistSongs.filter((s: Song) => !downloadedIds.has(s.id));
     if (toDownload.length === 0) return;
     addToQueue(toDownload);
-    const el = document.createElement('div');
-    el.className = 'fixed bottom-24 left-1/2 -translate-x-1/2 bg-brand-500 text-white px-4 py-2 rounded-full text-sm shadow-xl z-50 animate-in fade-in slide-in-from-bottom-5';
-    el.textContent = `Downloading ${toDownload.length} song${toDownload.length > 1 ? 's' : ''}...`;
-    document.body.appendChild(el);
-    setTimeout(() => {
-      el.classList.replace('animate-in', 'animate-out');
-      el.classList.add('fade-out', 'slide-out-to-bottom-5');
-      setTimeout(() => el.remove(), 300);
-    }, 2000);
+    useToastStore.getState().showToast(
+      `Downloading ${toDownload.length} song${toDownload.length > 1 ? 's' : ''}...`,
+      'info'
+    );
   };
 
   return (
@@ -109,6 +114,8 @@ export function YTMusicPlaylistPage() {
         />
 
         <button
+          type="button"
+          aria-label="Go back"
           onClick={() => navigate(-1)}
           className="absolute top-6 left-6 btn-icon bg-black/20 hover:bg-black/40 text-white w-10 h-10 rounded-full z-10"
         >
@@ -118,7 +125,7 @@ export function YTMusicPlaylistPage() {
         <div className="flex flex-col md:flex-row gap-6 items-center md:items-end w-full text-center md:text-left z-10 relative">
           <img
             src={coverImg}
-            alt={playlist.title || playlist.name}
+            alt={playlistTitle}
             referrerPolicy="no-referrer"
             onError={(e) => { (e.target as HTMLImageElement).src = FALLBACK_ART; }}
             className="w-40 h-40 md:w-52 md:h-52 rounded-xl shadow-2xl object-cover"
@@ -133,13 +140,15 @@ export function YTMusicPlaylistPage() {
               {playlist.songs && (
                 <>
                   <span>•</span>
-                  <span>{playlist.songs.length} songs</span>
+                  <span className="tabular-nums">{playlist.songs.length} {playlist.songs.length === 1 ? 'song' : 'songs'}</span>
                 </>
               )}
             </div>
 
             <div className="flex items-center gap-4 mt-6 justify-center md:justify-start">
               <button
+                type="button"
+                aria-label={`Play ${playlistTitle}`}
                 onClick={handlePlayAll}
                 className="btn-primary w-14 h-14 rounded-full flex items-center justify-center pl-1.5 shadow-glow"
               >
@@ -148,15 +157,19 @@ export function YTMusicPlaylistPage() {
 
               <div className="flex items-center gap-2 bg-white/5 border border-white/10 rounded-full p-1.5">
                 <button
+                  type="button"
+                  aria-label={isSaved ? 'Saved to library' : 'Save playlist to library'}
                   onClick={handleToggleSave}
                   disabled={isSaved || saving}
-                  className={`w-10 h-10 flex items-center justify-center rounded-full hover:bg-white/10 transition-colors ${isSaved ? 'text-brand-500' : 'text-white/70 hover:text-white'
+                  className={`w-10 h-10 flex items-center justify-center rounded-full hover:bg-white/10 transition-colors ${isSaved ? 'text-brand-400' : 'text-white/70 hover:text-white'
                     }`}
                   title={isSaved ? "Saved to Library" : "Save to Library"}
                 >
                   <Heart size={20} fill={isSaved ? 'currentColor' : 'none'} />
                 </button>
                 <button
+                  type="button"
+                  aria-label={allDownloaded ? 'All songs downloaded' : 'Download all songs'}
                   onClick={handleDownloadAll}
                   disabled={allDownloaded || playlistSongs.length === 0}
                   className={`w-10 h-10 flex items-center justify-center rounded-full hover:bg-white/10 transition-colors ${
@@ -187,11 +200,11 @@ export function YTMusicPlaylistPage() {
         </div>
 
         <div className="space-y-1">
-          {playlist.songs?.map((song: any, idx: number) => (
+          {playlistSongs.map((song: Song, idx: number) => (
             <SongCard
               key={`${song.id}-${idx}`}
               song={song}
-              queue={playlist.songs}
+              queue={playlistSongs}
               index={idx + 1}
               showIndex
               compact

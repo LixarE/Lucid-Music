@@ -1,4 +1,4 @@
-const API_URL = 'http://localhost:3001/api';
+import { API_BASE_URL } from '@/lib/apiConfig';
 
 export interface SpotifyTrack {
   title: string;
@@ -13,10 +13,10 @@ export interface SpotifyPlaylistMetadata {
 }
 
 export const fetchSpotifyPlaylist = async (url: string): Promise<SpotifyPlaylistMetadata> => {
-  const res = await fetch(`${API_URL}/spotify/playlist?url=${encodeURIComponent(url)}`);
+  const res = await fetch(`${API_BASE_URL}/spotify/playlist?url=${encodeURIComponent(url)}`);
   if (!res.ok) {
-    const errorData = await res.json().catch(() => ({}));
+    const errorData = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(errorData.error || 'Failed to fetch Spotify playlist');
   }
-  return res.json();
+  return res.json() as Promise<SpotifyPlaylistMetadata>;
 };

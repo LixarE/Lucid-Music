@@ -149,7 +149,7 @@ app.whenReady().then(() => {
       const realParent = await fs.promises.realpath(path.dirname(safeFile));
       if (!isSafeLocalPath(realParent, { isFile: false })) return null;
       return await fs.promises.readFile(safeFile, 'utf8');
-    } catch (e) {
+    } catch {
       return null;
     }
   });
@@ -175,7 +175,7 @@ app.whenReady().then(() => {
       if (!safeFile) return false;
       await fs.promises.unlink(safeFile);
       return true;
-    } catch (e) {
+    } catch {
       return false;
     }
   });

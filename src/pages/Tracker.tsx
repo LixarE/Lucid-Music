@@ -7,6 +7,8 @@ import { useQuery } from '@tanstack/react-query';
 import { searchArtists } from '@/api/jiosaavn';
 import { searchYouTube } from '@/api/youtube';
 import { searchYTMusic } from '@/api/ytmusic';
+import { ArtworkImage, FALLBACK_ART } from '@/components/ArtworkImage';
+import { getImageProxyUrl } from '@/lib/apiConfig';
 import { decodeHtml } from '@/utils/text';
 
 const ArtistLogo = ({ name, fallbackArt }: { name: string, fallbackArt?: string }) => {
@@ -39,9 +41,9 @@ const ArtistLogo = ({ name, fallbackArt }: { name: string, fallbackArt?: string 
 
   const sources = [
     data,
-    data && !data.includes('image-proxy') ? `http://localhost:3001/api/ytmusic/image-proxy?url=${encodeURIComponent(data)}` : null,
+    data && !data.includes('image-proxy') ? getImageProxyUrl(data) : null,
     fallbackArt,
-    '/placeholder-art.svg'
+    FALLBACK_ART
   ].filter(Boolean) as string[];
   const src = sources[Math.min(errorCount, sources.length - 1)];
 
@@ -72,7 +74,7 @@ const ChannelLogo = ({ name, fallbackArt }: { name: string, fallbackArt?: string
     staleTime: Infinity,
   });
 
-  const sources = [data, fallbackArt, '/placeholder-art.svg'].filter(Boolean) as string[];
+  const sources = [data, fallbackArt, FALLBACK_ART].filter(Boolean) as string[];
   const src = sources[Math.min(errorCount, sources.length - 1)];
 
   return (
@@ -324,18 +326,20 @@ export function Tracker() {
           
           {timeRange === 'custom' && (
             <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="flex gap-3 flex-wrap">
-              <input 
-                type="date" 
-                value={customRange.start} 
+              <input
+                type="date"
+                aria-label="Start date"
+                value={customRange.start}
                 onChange={e => setCustomRange(s => ({ ...s, start: e.target.value }))}
-                className="flex-1 min-w-0 bg-white/5 border border-white/10 rounded-xl px-3 py-3 text-sm text-white focus:outline-none focus:border-brand-500"
+                className="flex-1 min-w-0 bg-white/5 border border-white/10 rounded-xl px-3 py-3 text-base sm:text-sm text-white focus:outline-none focus:border-brand-500 focus-visible:ring-2 focus-visible:ring-brand-500/60"
               />
-              <span className="text-white/30 self-center">to</span>
-              <input 
-                type="date" 
-                value={customRange.end} 
+              <span className="text-white/60 self-center">to</span>
+              <input
+                type="date"
+                aria-label="End date"
+                value={customRange.end}
                 onChange={e => setCustomRange(s => ({ ...s, end: e.target.value }))}
-                className="flex-1 min-w-0 bg-white/5 border border-white/10 rounded-xl px-3 py-3 text-sm text-white focus:outline-none focus:border-brand-500"
+                className="flex-1 min-w-0 bg-white/5 border border-white/10 rounded-xl px-3 py-3 text-base sm:text-sm text-white focus:outline-none focus:border-brand-500 focus-visible:ring-2 focus-visible:ring-brand-500/60"
               />
             </motion.div>
           )}
@@ -345,27 +349,27 @@ export function Tracker() {
         <div className="overflow-x-auto no-scrollbar -mx-4 px-4 md:mx-0 md:px-0">
           <div className="flex gap-3 md:grid md:grid-cols-3 md:gap-6 w-max md:w-auto">
             <div className="glass-card p-4 md:p-6 page-section w-40 md:w-auto flex-shrink-0">
-              <div className="flex items-center gap-2 text-white/50 mb-2 md:mb-4">
+              <div className="flex items-center gap-2 text-white/60 mb-2 md:mb-4">
                 <Clock size={16} />
                 <h3 className="font-medium text-xs md:text-sm">Listening Time</h3>
               </div>
-              <div className="text-2xl md:text-4xl font-bold text-white">{formatTime(stats.totalSeconds)}</div>
+              <div className="text-2xl md:text-4xl font-bold text-white tabular-nums">{formatTime(stats.totalSeconds)}</div>
             </div>
             
             <div className="glass-card p-4 md:p-6 page-section w-40 md:w-auto flex-shrink-0">
-              <div className="flex items-center gap-2 text-white/50 mb-2 md:mb-4">
+              <div className="flex items-center gap-2 text-white/60 mb-2 md:mb-4">
                 <Music size={16} />
                 <h3 className="font-medium text-xs md:text-sm">Unique Songs</h3>
               </div>
-              <div className="text-2xl md:text-4xl font-bold text-white">{stats.uniqueSongs}</div>
+              <div className="text-2xl md:text-4xl font-bold text-white tabular-nums">{stats.uniqueSongs}</div>
             </div>
             
             <div className="glass-card p-4 md:p-6 page-section w-40 md:w-auto flex-shrink-0">
-              <div className="flex items-center gap-2 text-white/50 mb-2 md:mb-4">
+              <div className="flex items-center gap-2 text-white/60 mb-2 md:mb-4">
                 <Users size={16} />
                 <h3 className="font-medium text-xs md:text-sm">Unique Artists</h3>
               </div>
-              <div className="text-2xl md:text-4xl font-bold text-white">
+              <div className="text-2xl md:text-4xl font-bold text-white tabular-nums">
                 {stats.uniqueArtists}
               </div>
             </div>
@@ -415,15 +419,15 @@ export function Tracker() {
             </div>
             <div className="space-y-2 md:space-y-4">
               {stats.topArtists.length === 0 ? (
-                <div className="text-white/40 text-center py-4">No data yet</div>
+                <div className="text-white/60 text-center py-4">No data yet</div>
               ) : (
                 stats.topArtists.map((artist, idx) => (
                   <div key={artist.name} className="flex items-center gap-3 p-2.5 rounded-xl active:bg-white/5 transition-colors">
-                    <div className="text-lg font-black text-white/20 w-7 text-center flex-shrink-0">{idx + 1}</div>
+                    <div className="text-lg font-black text-white/55 w-7 text-center flex-shrink-0 tabular-nums">{idx + 1}</div>
                     <ArtistLogo name={artist.name} fallbackArt={artist.art} />
                     <div className="flex-1 truncate">
                       <div className="text-white font-medium text-sm truncate">{artist.name}</div>
-                      <div className="text-white/40 text-xs">{formatTime(artist.duration)}</div>
+                      <div className="text-white/60 text-xs tabular-nums">{formatTime(artist.duration)}</div>
                     </div>
                   </div>
                 ))
@@ -439,17 +443,17 @@ export function Tracker() {
             </div>
             <div className="space-y-2 md:space-y-4">
               {stats.topSongs.length === 0 ? (
-                <div className="text-white/40 text-center py-4">No data yet</div>
+                <div className="text-white/60 text-center py-4">No data yet</div>
               ) : (
                 stats.topSongs.map((song, idx) => (
                   <div key={`${song.title}-${song.artist}`} className="flex items-center gap-3 p-2.5 rounded-xl active:bg-white/5 transition-colors">
-                    <div className="text-lg font-black text-white/20 w-7 text-center flex-shrink-0">{idx + 1}</div>
-                    <img src={song.art || '/placeholder-art.svg'} alt="" referrerPolicy="no-referrer" className="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
+                    <div className="text-lg font-black text-white/55 w-7 text-center flex-shrink-0 tabular-nums">{idx + 1}</div>
+                    <ArtworkImage src={song.art} alt="" className="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
                     <div className="flex-1 min-w-0">
                       <div className="text-white font-medium text-sm truncate">{decodeHtml(song.title)}</div>
-                      <div className="flex items-center text-white/40 text-xs min-w-0">
+                      <div className="flex items-center text-white/60 text-xs min-w-0">
                         <span className="truncate">{decodeHtml(song.artist)}</span>
-                        <span className="shrink-0 whitespace-nowrap ml-1">
+                        <span className="shrink-0 whitespace-nowrap ml-1 tabular-nums">
                           · {song.plays} {song.plays === 1 ? 'play' : 'plays'} · {formatTime(song.duration)}
                         </span>
                       </div>
@@ -470,7 +474,7 @@ export function Tracker() {
               <h2 className="text-xl font-bold">Total YT Listening</h2>
             </div>
             <div className="flex-1 flex items-center justify-center">
-              <div className="text-5xl font-black text-white bg-clip-text text-transparent bg-gradient-to-br from-white to-white/40 drop-shadow-sm">
+              <div className="text-5xl font-black text-white bg-clip-text text-transparent bg-gradient-to-br from-white to-white/40 drop-shadow-sm tabular-nums">
                 {formatTime(stats.totalYtSeconds)}
               </div>
             </div>
@@ -484,15 +488,15 @@ export function Tracker() {
             </div>
             <div className="space-y-4">
               {stats.topYtChannels.length === 0 ? (
-                <div className="text-white/40 text-center py-4">No data yet</div>
+                <div className="text-white/60 text-center py-4">No data yet</div>
               ) : (
                 stats.topYtChannels.map((channel, idx) => (
                   <div key={channel.name} className="flex items-center gap-4 p-3 rounded-lg hover:bg-white/5 transition-colors">
-                    <div className="text-2xl font-black text-white/20 w-8 text-center">{idx + 1}</div>
+                    <div className="text-2xl font-black text-white/55 w-8 text-center tabular-nums">{idx + 1}</div>
                     <ChannelLogo name={channel.name} fallbackArt={channel.art} />
                     <div className="flex-1 truncate">
                       <div className="text-white font-medium truncate">{channel.name}</div>
-                      <div className="text-white/40 text-sm">{formatTime(channel.duration)}</div>
+                      <div className="text-white/60 text-sm tabular-nums">{formatTime(channel.duration)}</div>
                     </div>
                   </div>
                 ))

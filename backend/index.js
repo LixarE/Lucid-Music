@@ -1,25 +1,33 @@
 require('./intl-polyfill');
 
+const os = require('os');
+const path = require('path');
+const fs = require('fs');
+const express = require('express');
+const cors = require('cors');
+const morgan = require('morgan');
+const { isAllowedOrigin, resolveSafePathInDir } = require('./utils/security');
+const { getDownloadsDir } = require('./database');
+
 // Ensure writable TMPDIR on Android (where /tmp does not exist or is not permitted)
 if (process.platform === 'android') {
   try {
-    const os = require('os');
-    const path = require('path');
-    const fs = require('fs');
     const cacheDir = path.join(__dirname, 'data', 'cache');
     if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
     process.env.TMPDIR = cacheDir;
     process.env.TEMP = cacheDir;
     process.env.TMP = cacheDir;
     os.tmpdir = () => cacheDir;
-  } catch (e) {}
+  } catch (err) {
+    console.warn('[Backend] Failed to configure Android TMPDIR:', err.message);
+  }
 }
 
 // Initialize bridge if running under Capacitor NodeJS
 try {
-  const bridge = require('bridge');
+  require('bridge');
   console.log('Bridge initialized');
-} catch (e) {
+} catch {
   console.log('Running outside Capacitor or bridge not available');
 }
 
@@ -29,40 +37,25 @@ process.on('disconnect', () => {
   process.exit(0);
 });
 
-// Global Crash Logger for Android debugging
+function appendCrashLog(label, detail) {
+  try {
+    const dir = path.join(__dirname, 'data');
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'crash.txt'), `${label}:\n${detail}\n`, { flag: 'a' });
+  } catch (err) {
+    console.error('Failed to write crash log:', err);
+  }
+}
+
 process.on('uncaughtException', (err) => {
   console.error('UNCAUGHT EXCEPTION:', err);
-  try {
-    const fs = require('fs');
-    const path = require('path');
-    const dir = path.join(__dirname, 'data');
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'crash.txt'), `Uncaught Exception:\n${err.stack}\n`, { flag: 'a' });
-  } catch (e) {
-    console.error('Failed to write crash log:', e);
-  }
+  appendCrashLog('Uncaught Exception', err.stack || err);
 });
 
-process.on('unhandledRejection', (reason, promise) => {
+process.on('unhandledRejection', (reason) => {
   console.error('UNHANDLED REJECTION:', reason);
-  try {
-    const fs = require('fs');
-    const path = require('path');
-    const dir = path.join(__dirname, 'data');
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'crash.txt'), `Unhandled Rejection:\n${reason?.stack || reason}\n`, { flag: 'a' });
-  } catch (e) {
-    console.error('Failed to write crash log:', e);
-  }
+  appendCrashLog('Unhandled Rejection', reason?.stack || reason);
 });
-
-
-const express = require('express');
-const cors = require('cors');
-const morgan = require('morgan');
-const path = require('path');
-const fs = require('fs');
-const { isAllowedOrigin, resolveSafePathInDir } = require('./utils/security');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -136,7 +129,6 @@ app.use('/api/settings', require('./routes/settings'));
 app.use('/api/credits', require('./routes/credits'));
 
 // Serve downloaded files dynamically (path-traversal & extension restricted)
-const { getDownloadsDir } = require('./database');
 app.get('/files/:filename', (req, res) => {
   const filename = req.params.filename;
   const ext = path.extname(filename || '').toLowerCase();
@@ -158,12 +150,12 @@ app.get('/api/health', (req, res) => {
 // Start server bound strictly to loopback (localhost)
 const server = app.listen(PORT, '127.0.0.1', () => {
   console.log(`\n🎵 Lucid Backend running on http://127.0.0.1:${PORT}`);
-  console.log(`   JioSaavn API:  /api/jiosaavn`);
-  console.log(`   YouTube API:   /api/youtube`);
-  console.log(`   YT Music API:  /api/ytmusic`);
-  console.log(`   Lyrics API:    /api/lyrics`);
-  console.log(`   Library API:   /api/library`);
-  console.log(`   Downloads API: /api/downloads`);
+  console.log('   JioSaavn API:  /api/jiosaavn');
+  console.log('   YouTube API:   /api/youtube');
+  console.log('   YT Music API:  /api/ytmusic');
+  console.log('   Lyrics API:    /api/lyrics');
+  console.log('   Library API:   /api/library');
+  console.log('   Downloads API: /api/downloads');
 });
 
 server.on('error', (err) => {

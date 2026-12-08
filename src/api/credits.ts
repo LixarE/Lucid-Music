@@ -1,8 +1,6 @@
-import axios from 'axios';
-import type { Song } from './jiosaavn';
+import { apiClient } from '@/lib/apiConfig';
+import type { Song } from '@/types/media';
 import { decodeHtml } from '@/utils/text';
-
-const api = axios.create({ baseURL: 'http://localhost:3001/api' });
 
 export interface CreditArtist {
   id?: string;
@@ -39,11 +37,16 @@ export interface SongCredits {
 
 export async function getSongCredits(song: Song): Promise<SongCredits> {
   const isYTMusic = song.source === 'ytmusic';
-  const isYt = !isYTMusic && (song.source === 'youtube' || song.type === 'video' || Boolean((song as any).channelId) || Boolean((song as any).channelTitle));
-  const channelId = (song as any).channelId || '';
-  const channelAvatar = (song as any).channelAvatar || '';
-  const artistId = (song as any).artistId || '';
-  const albumId = (song as any).albumId || '';
+  const isYt =
+    !isYTMusic &&
+    (song.source === 'youtube' ||
+      song.type === 'video' ||
+      Boolean(song.channelId) ||
+      Boolean(song.channelTitle));
+  const channelId = song.channelId || '';
+  const channelAvatar = song.channelAvatar || '';
+  const artistId = song.artistId || '';
+  const albumId = song.albumId || '';
 
   try {
     const params: Record<string, string | number> = {
@@ -52,7 +55,7 @@ export async function getSongCredits(song: Song): Promise<SongCredits> {
       artist: decodeHtml(song.artist),
       album: decodeHtml(song.album || ''),
       duration: song.duration || 0,
-      source: isYTMusic ? 'ytmusic' : (isYt ? 'youtube' : (song.source || 'jiosaavn')),
+      source: isYTMusic ? 'ytmusic' : isYt ? 'youtube' : song.source || 'jiosaavn',
       channelId,
       channelAvatar,
       artistId,
@@ -60,7 +63,7 @@ export async function getSongCredits(song: Song): Promise<SongCredits> {
       albumArt: song.albumArt || '',
     };
 
-    const { data } = await api.get('/credits', { params });
+    const { data } = await apiClient.get<SongCredits>('/credits', { params });
     return data;
   } catch (err) {
     console.warn('Failed to fetch song credits from API, generating fallback:', err);
@@ -92,7 +95,7 @@ export async function getSongCredits(song: Song): Promise<SongCredits> {
         source: 'YouTube Music',
       };
     }
-    
+
     if (isYt) {
       const channelName = decodeHtml(song.artist) || 'YouTube Channel';
       return {
@@ -112,7 +115,7 @@ export async function getSongCredits(song: Song): Promise<SongCredits> {
             name: channelName,
             role: 'Channel',
             image: channelAvatar,
-          }
+          },
         ],
         composers: [],
         lyricists: [],
@@ -122,7 +125,6 @@ export async function getSongCredits(song: Song): Promise<SongCredits> {
       };
     }
 
-    // Fallback if network or backend fails
     const performers: CreditArtist[] = (decodeHtml(song.artist) || 'Unknown Artist')
       .split(/[,&]/)
       .map(name => ({

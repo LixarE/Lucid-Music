@@ -1,51 +1,19 @@
-import axios from 'axios';
+import { apiClient } from '@/lib/apiConfig';
 import { decodeHtml } from '@/utils/text';
+import type {
+  Song,
+  Album,
+  Artist,
+  Playlist,
+  MediaSource,
+  RawImageValue,
+  RawSongInput,
+  RawAlbumInput,
+  RawArtistInput,
+  RawPlaylistInput,
+} from '@/types/media';
 
-const api = axios.create({ baseURL: 'http://localhost:3001/api' });
-
-export interface Song {
-  id: string;
-  source: 'jiosaavn' | 'youtube' | 'ytmusic';
-  title: string;
-  artist: string;
-  album: string;
-  albumArt: string;
-  duration: number;
-  streamUrl?: string;
-  language?: string;
-  year?: string;
-  type?: string;
-  albumId?: string;
-}
-
-export interface Album {
-  id: string;
-  name: string;
-  artist: string;
-  coverArt: string;
-  year?: string;
-  songCount?: number;
-  songs?: Song[];
-}
-
-export interface Artist {
-  id: string;
-  name: string;
-  image: string;
-  followerCount?: number;
-  bio?: string;
-  topSongs?: Song[];
-  topAlbums?: Album[];
-}
-
-export interface Playlist {
-  id: string;
-  name: string;
-  description?: string;
-  coverArt?: string;
-  songCount?: number;
-  songs?: Song[];
-}
+export type { Song, Album, Artist, Playlist, MediaSource };
 
 export interface SearchResults {
   songs: Song[];
@@ -54,52 +22,124 @@ export interface SearchResults {
   playlists?: Playlist[];
 }
 
-export function sanitizeSong(song: Song): Song {
-  if (!song) return song;
-  return {
-    ...song,
-    title: decodeHtml(song.title),
-    artist: decodeHtml(song.artist),
-    album: decodeHtml(song.album),
+export interface HomeDataResponse {
+  trending: Song[];
+  playlists: Playlist[];
+  albums: Album[];
+  charts: Playlist[];
+  modules?: {
+    new_releases?: { data?: Album[] };
+    top_playlists?: { data?: Playlist[] };
+    [key: string]: { data?: Array<Album | Playlist | Song> } | undefined;
   };
 }
 
-export function sanitizeAlbum(album: any): Album {
-  if (!album) return album;
+function extractImageString(val?: RawImageValue): string {
+  if (!val) return '';
+  if (typeof val === 'string') return val;
+  if (Array.isArray(val)) {
+    const last = val[val.length - 1];
+    return last?.url || last?.link || val[0]?.url || val[0]?.link || '';
+  }
+  return val.url || val.link || '';
+}
+
+function toMediaSource(source?: string): MediaSource {
+  if (source === 'youtube' || source === 'ytmusic' || source === 'jiosaavn') {
+    return source;
+  }
+  return 'jiosaavn';
+}
+
+export function sanitizeSong(song: Song | RawSongInput): Song {
+  if (!song) {
+    return {
+      id: '',
+      source: 'jiosaavn',
+      title: '',
+      artist: '',
+      album: '',
+      albumArt: '',
+      duration: 0,
+    };
+  }
+  const raw = song as RawSongInput;
   return {
-    ...album,
-    name: decodeHtml(album.name || album.title || ''),
-    artist: decodeHtml(album.artist || album.subtitle || ''),
-    coverArt: album.coverArt || album.image || '',
-    songs: album.songs ? album.songs.map(sanitizeSong) : undefined,
+    ...(song as Song),
+    id: String(raw.id ?? ''),
+    source: toMediaSource(raw.source),
+    title: decodeHtml(raw.title || raw.song || raw.name || ''),
+    artist: decodeHtml(raw.artist || raw.channelTitle || raw.author || ''),
+    album: decodeHtml(raw.album || ''),
+    albumArt: raw.albumArt || raw.image || raw.thumbnail || '',
+    duration: Number(raw.duration) || 0,
   };
 }
 
-export function sanitizePlaylist(playlist: any): Playlist {
-  if (!playlist) return playlist;
+export function sanitizeAlbum(album: Album | RawAlbumInput): Album {
+  if (!album) {
+    return { id: '', name: '', artist: '', coverArt: '' };
+  }
+  const raw = album as RawAlbumInput;
+  const cover = raw.coverArt || extractImageString(raw.image) || extractImageString(raw.thumbnail);
   return {
-    ...playlist,
-    name: decodeHtml(playlist.name || playlist.title || ''),
-    description: playlist.description ? decodeHtml(playlist.description) : undefined,
-    coverArt: playlist.coverArt || playlist.image || '',
-    songs: playlist.songs ? playlist.songs.map(sanitizeSong) : undefined,
+    ...(album as Album),
+    id: String(raw.id ?? ''),
+    name: decodeHtml(raw.name || raw.title || ''),
+    title: raw.title ? decodeHtml(raw.title) : undefined,
+    artist: decodeHtml(raw.artist || raw.subtitle || raw.artists?.primary?.[0]?.name || ''),
+    coverArt: cover,
+    image: cover || undefined,
+    year: raw.year !== undefined ? String(raw.year) : undefined,
+    songs: raw.songs ? raw.songs.map(sanitizeSong) : undefined,
   };
 }
 
-export function sanitizeArtist(artist: any): Artist {
-  if (!artist) return artist;
+export function sanitizePlaylist(playlist: Playlist | RawPlaylistInput): Playlist {
+  if (!playlist) {
+    return { id: '', name: '' };
+  }
+  const raw = playlist as RawPlaylistInput;
+  const cover = raw.coverArt || extractImageString(raw.image) || extractImageString(raw.thumbnail);
   return {
-    ...artist,
-    name: decodeHtml(artist.name || artist.title || ''),
-    bio: artist.bio ? decodeHtml(artist.bio) : undefined,
-    topSongs: artist.topSongs ? artist.topSongs.map(sanitizeSong) : undefined,
-    topAlbums: artist.topAlbums ? artist.topAlbums.map(sanitizeAlbum) : undefined,
+    ...(playlist as Playlist),
+    id: String(raw.id ?? ''),
+    name: decodeHtml(raw.name || raw.title || ''),
+    title: raw.title ? decodeHtml(raw.title) : undefined,
+    description: raw.description ? decodeHtml(raw.description) : undefined,
+    coverArt: cover,
+    image: cover || undefined,
+    songs: raw.songs ? raw.songs.map(sanitizeSong) : undefined,
+  };
+}
+
+export function sanitizeArtist(artist: Artist | RawArtistInput): Artist {
+  if (!artist) {
+    return { id: '', name: '', image: '' };
+  }
+  const raw = artist as RawArtistInput;
+  const image = extractImageString(raw.image) || raw.image_url || extractImageString(raw.thumbnail);
+  const topSongsRaw = raw.topSongs || raw.songs;
+  const topAlbumsRaw = raw.topAlbums || raw.albums;
+  return {
+    ...(artist as Artist),
+    id: String(raw.id ?? ''),
+    name: decodeHtml(raw.name || raw.title || ''),
+    image,
+    bio: raw.bio ? decodeHtml(raw.bio) : undefined,
+    topSongs: topSongsRaw ? topSongsRaw.map(sanitizeSong) : undefined,
+    topAlbums: topAlbumsRaw ? topAlbumsRaw.map(sanitizeAlbum) : undefined,
   };
 }
 
 // Search across all types
 export const searchAll = async (q: string, signal?: AbortSignal): Promise<SearchResults> => {
-  const { data } = await api.get('/jiosaavn/search', { params: { q, type: 'all' }, signal });
+  const { data } = await apiClient.get<{
+    songs?: RawSongInput[];
+    albums?: RawAlbumInput[];
+    artists?: RawArtistInput[];
+    playlists?: RawPlaylistInput[];
+  }>('/jiosaavn/search', { params: { q, type: 'all' }, signal });
   return {
     songs: (data.songs || []).map(sanitizeSong),
     albums: (data.albums || []).map(sanitizeAlbum),
@@ -108,23 +148,42 @@ export const searchAll = async (q: string, signal?: AbortSignal): Promise<Search
   };
 };
 
-export const searchSongs = async (q: string, page = 1, signal?: AbortSignal): Promise<{ songs: Song[]; total: number }> => {
-  const { data } = await api.get('/jiosaavn/search', { params: { q, type: 'songs', page }, signal });
+export const searchSongs = async (
+  q: string,
+  page = 1,
+  signal?: AbortSignal
+): Promise<{ songs: Song[]; total: number }> => {
+  const { data } = await apiClient.get<{ songs?: RawSongInput[]; total?: number }>(
+    '/jiosaavn/search',
+    { params: { q, type: 'songs', page }, signal }
+  );
   return {
     songs: (data.songs || []).map(sanitizeSong),
-    total: data.total,
+    total: data.total ?? 0,
   };
 };
 
-export const searchAlbums = async (q: string, signal?: AbortSignal): Promise<{ albums: Album[] }> => {
-  const { data } = await api.get('/jiosaavn/search', { params: { q, type: 'albums' }, signal });
+export const searchAlbums = async (
+  q: string,
+  signal?: AbortSignal
+): Promise<{ albums: Album[] }> => {
+  const { data } = await apiClient.get<{ albums?: RawAlbumInput[] }>('/jiosaavn/search', {
+    params: { q, type: 'albums' },
+    signal,
+  });
   return {
     albums: (data.albums || []).map(sanitizeAlbum),
   };
 };
 
-export const searchArtists = async (q: string, signal?: AbortSignal): Promise<{ artists: Artist[] }> => {
-  const { data } = await api.get('/jiosaavn/search', { params: { q, type: 'artists' }, signal });
+export const searchArtists = async (
+  q: string,
+  signal?: AbortSignal
+): Promise<{ artists: Artist[] }> => {
+  const { data } = await apiClient.get<{ artists?: RawArtistInput[] }>('/jiosaavn/search', {
+    params: { q, type: 'artists' },
+    signal,
+  });
   return {
     artists: (data.artists || []).map(sanitizeArtist),
   };
@@ -132,41 +191,48 @@ export const searchArtists = async (q: string, signal?: AbortSignal): Promise<{ 
 
 // Song details
 export const getSong = async (id: string): Promise<Song> => {
-  const { data } = await api.get(`/jiosaavn/song/${id}`);
+  const { data } = await apiClient.get<RawSongInput>(`/jiosaavn/song/${id}`);
   return sanitizeSong(data);
 };
 
 // Album details
 export const getAlbum = async (id: string): Promise<Album> => {
-  const { data } = await api.get(`/jiosaavn/album/${id}`);
+  const { data } = await apiClient.get<RawAlbumInput>(`/jiosaavn/album/${id}`);
   return sanitizeAlbum(data);
 };
 
 // Artist details
 export const getArtist = async (id: string): Promise<Artist> => {
-  const { data } = await api.get(`/jiosaavn/artist/${id}`);
+  const { data } = await apiClient.get<RawArtistInput>(`/jiosaavn/artist/${id}`);
   return sanitizeArtist(data);
 };
 
 // Homepage data
-export const getHomeData = async () => {
-  const { data } = await api.get('/jiosaavn/home');
+export const getHomeData = async (): Promise<HomeDataResponse> => {
+  const { data } = await apiClient.get<{
+    trending?: RawSongInput[];
+    playlists?: RawPlaylistInput[];
+    albums?: RawAlbumInput[];
+    charts?: RawPlaylistInput[];
+    modules?: HomeDataResponse['modules'];
+  }>('/jiosaavn/home');
   return {
     trending: (data.trending || []).map(sanitizeSong),
     playlists: (data.playlists || []).map(sanitizePlaylist),
     albums: (data.albums || []).map(sanitizeAlbum),
     charts: (data.charts || []).map(sanitizePlaylist),
+    modules: data.modules,
   };
 };
 
 // Trending
-export const getTrending = async () => {
-  const { data } = await api.get('/jiosaavn/trending');
+export const getTrending = async (): Promise<Song[]> => {
+  const { data } = await apiClient.get<RawSongInput[]>('/jiosaavn/trending');
   return (data || []).map(sanitizeSong);
 };
 
 // Playlist
 export const getPlaylist = async (id: string): Promise<Playlist> => {
-  const { data } = await api.get(`/jiosaavn/playlist/${id}`);
+  const { data } = await apiClient.get<RawPlaylistInput>(`/jiosaavn/playlist/${id}`);
   return sanitizePlaylist(data);
 };

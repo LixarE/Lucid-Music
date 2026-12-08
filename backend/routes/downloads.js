@@ -1,13 +1,11 @@
 require('../intl-polyfill');
 const express = require('express');
 const fetch = require('node-fetch');
-const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
-const { Innertube, ClientType } = require('youtubei.js');
-const { sharedCache } = require('../safe-cache');
-const { VISIONOS_UA, getVisionOsStream, invalidateVisitorData } = require('../services/ytStream');
 const { db, getDownloadsDir } = require('../database');
+const { hasYtDlp, pipeYtDlpAudio } = require('../services/ytDlp');
+const { getIosStreamUrl, fetchVisionOsAudioResponse } = require('../services/ytStreamResolver');
 const {
   JIOSAAVN_MEDIA_DOMAINS,
   validateUpstreamUrl,
@@ -15,51 +13,78 @@ const {
   isValidId,
   resolveSafePathInDir,
 } = require('../utils/security');
+
 const router = express.Router();
+
+function isExistingDownload(download) {
+  if (!download?.file_path) return false;
+  const dynamicPath = resolveSafePathInDir(getDownloadsDir(), path.basename(download.file_path));
+  return dynamicPath ? fs.existsSync(dynamicPath) : false;
+}
+
+function listExistingDownloads() {
+  return (db.data.downloads || []).filter(isExistingDownload);
+}
+
+function applyEstimatedLengthHeader(res, duration) {
+  const num = Number(duration);
+  if (duration && Number.isFinite(num) && num > 0) {
+    res.setHeader('X-Estimated-Content-Length', Math.round(num * 16500));
+  }
+}
+
+function pipeUpstreamResponse(req, res, upstreamResponse, mimeType, contentLength, duration, logLabel) {
+  res.setHeader('Content-Type', mimeType || 'audio/mp4');
+  res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Type, X-Estimated-Content-Length');
+  if (contentLength) {
+    res.setHeader('Content-Length', contentLength);
+  } else {
+    applyEstimatedLengthHeader(res, duration);
+  }
+
+  upstreamResponse.body.on('error', (streamErr) => {
+    console.error(`${logLabel} stream error:`, streamErr.message);
+    if (!res.writableEnded) res.end();
+  });
+  upstreamResponse.body.pipe(res);
+  req.on('close', () => {
+    if (upstreamResponse.body?.destroy) upstreamResponse.body.destroy();
+  });
+}
 
 // ─── Status & List Endpoints ─────────────────────────────────────────────────
 router.get('/status/:id', (req, res) => {
   try {
     if (!isValidId(req.params.id)) return res.status(400).json({ error: 'Invalid id' });
-    const download = (db.data.downloads || []).find(d => d.id === req.params.id);
-    let exists = false;
-    if (download && download.file_path) {
-      const dynamicPath = resolveSafePathInDir(getDownloadsDir(), path.basename(download.file_path));
-      exists = dynamicPath ? fs.existsSync(dynamicPath) : false;
-    }
+    const download = (db.data.downloads || []).find((d) => d.id === req.params.id);
+    const exists = isExistingDownload(download);
     res.json({ downloaded: exists, download: exists ? download : null });
-  } catch (e) {
+  } catch (err) {
+    console.warn('[Downloads] status check error:', err.message);
     res.json({ downloaded: false, download: null });
   }
 });
 
 router.get('/', (req, res) => {
   try {
-    const list = (db.data.downloads || []).filter(d => {
-      if (!d.file_path) return false;
-      const dynamicPath = resolveSafePathInDir(getDownloadsDir(), path.basename(d.file_path));
-      return dynamicPath ? fs.existsSync(dynamicPath) : false;
-    });
-    res.json(list);
-  } catch (e) {
+    res.json(listExistingDownloads());
+  } catch (err) {
+    console.warn('[Downloads] list error:', err.message);
     res.json([]);
   }
 });
 
 router.get('/stats', (req, res) => {
   try {
-    const list = (db.data.downloads || []).filter(d => {
-      if (!d.file_path) return false;
-      const dynamicPath = resolveSafePathInDir(getDownloadsDir(), path.basename(d.file_path));
-      return dynamicPath ? fs.existsSync(dynamicPath) : false;
-    });
+    const list = listExistingDownloads();
     const totalSize = list.reduce((acc, curr) => acc + (curr.file_size || 0), 0);
     res.json({
       count: list.length,
       totalSize,
-      totalSizeMB: (totalSize / (1024 * 1024)).toFixed(2)
+      totalSizeMB: (totalSize / (1024 * 1024)).toFixed(2),
     });
-  } catch (e) {
+  } catch (err) {
+    console.warn('[Downloads] stats error:', err.message);
     res.json({ count: 0, totalSize: 0, totalSizeMB: '0' });
   }
 });
@@ -67,70 +92,24 @@ router.get('/stats', (req, res) => {
 router.delete('/:id', (req, res) => {
   try {
     if (!isValidId(req.params.id)) return res.status(400).json({ error: 'Invalid id' });
-    const download = (db.data.downloads || []).find(d => d.id === req.params.id);
-    if (download && download.file_path) {
+    const download = (db.data.downloads || []).find((d) => d.id === req.params.id);
+    if (download?.file_path) {
       const dynamicPath = resolveSafePathInDir(getDownloadsDir(), path.basename(download.file_path));
       if (dynamicPath && fs.existsSync(dynamicPath)) {
-        try { fs.unlinkSync(dynamicPath); } catch {}
+        try {
+          fs.unlinkSync(dynamicPath);
+        } catch (err) {
+          console.warn('[Downloads] failed to unlink file:', err.message);
+        }
       }
     }
-    db.data.downloads = (db.data.downloads || []).filter(d => d.id !== req.params.id);
+    db.data.downloads = (db.data.downloads || []).filter((d) => d.id !== req.params.id);
     db.save();
     res.json({ success: true });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
-
-// ─── yt-dlp binary resolution ────────────────────────────────────────────────
-function hasYtDlp() {
-  const isWin = process.platform === 'win32';
-  const binaryName = isWin ? 'yt-dlp.exe' : 'yt-dlp';
-  const local = path.join(__dirname, '..', binaryName);
-  if (fs.existsSync(local)) return true;
-  const here = path.join(__dirname, binaryName);
-  if (fs.existsSync(here)) return true;
-  return false;
-}
-
-function getYtDlpBinary() {
-  const isWin = process.platform === 'win32';
-  const binaryName = isWin ? 'yt-dlp.exe' : 'yt-dlp';
-  const local = path.join(__dirname, '..', binaryName);
-  if (fs.existsSync(local)) return local;
-  const here = path.join(__dirname, binaryName);
-  if (fs.existsSync(here)) return here;
-  return isWin ? 'yt-dlp.exe' : 'yt-dlp';
-}
-
-// ─── Innertube iOS client for Android/mobile download fallback ───────────────
-let ytIos;
-async function getYtIos() {
-  if (!ytIos) {
-    ytIos = await Innertube.create({ client_type: ClientType.IOS, cache: sharedCache, timezone: 'UTC' });
-  }
-  return ytIos;
-}
-
-async function getIosStream(videoId) {
-  try {
-    const ytClient = await getYtIos();
-    const info = await ytClient.getBasicInfo(videoId);
-    const formats = info.streaming_data?.adaptive_formats || [];
-    const audio = formats.filter(f => f.has_audio && !f.has_video);
-    audio.sort((a, b) => (b.average_bitrate || b.bitrate || 0) - (a.average_bitrate || a.bitrate || 0));
-    if (audio.length > 0 && audio[0].url) {
-      return {
-        url: audio[0].url,
-        mimeType: audio[0].mime_type,
-        filesize: audio[0].content_length,
-      };
-    }
-  } catch (err) {
-    console.warn('[Downloads] iOS stream resolution error:', err.message);
-  }
-  return null;
-}
 
 // ─── Stream JioSaavn audio to frontend ───────────────────────────────────────
 router.get('/stream/jiosaavn', async (req, res) => {
@@ -148,12 +127,15 @@ router.get('/stream/jiosaavn', async (req, res) => {
 
     if (!response.ok) throw new Error(`Fetch failed: ${response.status}`);
 
-    res.setHeader('Content-Type', 'audio/mp4');
-    res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Type, X-Estimated-Content-Length');
-    if (response.headers.get('content-length')) {
-      res.setHeader('Content-Length', response.headers.get('content-length'));
-    }
-    response.body.pipe(res);
+    pipeUpstreamResponse(
+      req,
+      res,
+      response,
+      'audio/mp4',
+      response.headers.get('content-length'),
+      null,
+      '[Downloads JioSaavn]'
+    );
   } catch (err) {
     console.error('JioSaavn stream error:', err);
     if (!res.headersSent) res.status(500).json({ error: err.message });
@@ -166,53 +148,20 @@ router.get('/stream/youtube', async (req, res) => {
     const { id, duration } = req.query;
     if (!isValidYouTubeId(id)) return res.status(400).json({ error: 'Valid video id required' });
 
-    // 1. Primary (Android & Desktop): Fast direct VISIONOS stream with exact Content-Length
+    // 1. Primary: Direct VISIONOS stream with exact Content-Length
     try {
-      let streamInfo = await getVisionOsStream(id);
-      if (streamInfo?.url) {
-        let upstreamResponse = await fetch(streamInfo.url, {
-          headers: {
-            'User-Agent': VISIONOS_UA,
-            'Range': 'bytes=0-',
-          },
-        });
-
-        // Auto-heal 403 once with fresh visitorData
-        if (upstreamResponse.status === 403) {
-          console.warn(`[Downloads] VISIONOS upstream returned 403 for ${id}, refreshing visitorData and retrying...`);
-          invalidateVisitorData();
-          streamInfo = await getVisionOsStream(id, 1);
-          if (streamInfo?.url) {
-            upstreamResponse = await fetch(streamInfo.url, {
-              headers: {
-                'User-Agent': VISIONOS_UA,
-                'Range': 'bytes=0-',
-              },
-            });
-          }
-        }
-
-        if (upstreamResponse.ok || upstreamResponse.status === 206) {
-          res.setHeader('Content-Type', streamInfo.mimeType || 'audio/mp4');
-          res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Type, X-Estimated-Content-Length');
-          const cl = upstreamResponse.headers.get('content-length') || streamInfo.filesize;
-          if (cl) {
-            res.setHeader('Content-Length', cl);
-          } else if (duration && !isNaN(Number(duration)) && Number(duration) > 0) {
-            res.setHeader('X-Estimated-Content-Length', Math.round(Number(duration) * 16500));
-          }
-
-          upstreamResponse.body.on('error', (streamErr) => {
-            console.error(`[Downloads] VISIONOS stream error for ${id}:`, streamErr.message);
-            if (!res.writableEnded) res.end();
-          });
-          upstreamResponse.body.pipe(res);
-          req.on('close', () => {
-            if (upstreamResponse.body?.destroy) upstreamResponse.body.destroy();
-          });
-          return;
-        }
-        console.warn(`[Downloads] VISIONOS upstream returned ${upstreamResponse.status}, trying fallback...`);
+      const vision = await fetchVisionOsAudioResponse(id);
+      if (vision) {
+        const cl = vision.upstreamResponse.headers.get('content-length') || vision.streamInfo.filesize;
+        return pipeUpstreamResponse(
+          req,
+          res,
+          vision.upstreamResponse,
+          vision.streamInfo.mimeType || 'audio/mp4',
+          cl,
+          duration,
+          `[Downloads VISIONOS ${id}]`
+        );
       }
     } catch (visionErr) {
       console.warn('[Downloads] VISIONOS stream failed, trying fallback:', visionErr.message);
@@ -220,45 +169,23 @@ router.get('/stream/youtube', async (req, res) => {
 
     // 2. Desktop fallback: yt-dlp if available
     if (hasYtDlp()) {
-      const ytDlpPath = getYtDlpBinary();
-      const ytUrl = `https://www.youtube.com/watch?v=${id}`;
-
-      const args = [
-        '-f', 'bestaudio[ext=m4a]/bestaudio/best',
-        '-o', '-',
-        '--no-playlist',
-        '--no-warnings',
-        '--no-progress',
-        '--',
-        ytUrl,
-      ];
-
-      res.setHeader('Content-Type', 'audio/mp4');
-      res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Type, X-Estimated-Content-Length');
-      res.setHeader('Transfer-Encoding', 'chunked');
-      if (duration && !isNaN(Number(duration)) && Number(duration) > 0) {
-        res.setHeader('X-Estimated-Content-Length', Math.round(Number(duration) * 16500));
+      const headers = {
+        'Access-Control-Expose-Headers': 'Content-Length, Content-Type, X-Estimated-Content-Length',
+      };
+      const num = Number(duration);
+      if (duration && Number.isFinite(num) && num > 0) {
+        headers['X-Estimated-Content-Length'] = Math.round(num * 16500);
       }
-
-      const proc = spawn(ytDlpPath, args);
-      proc.stdout.pipe(res);
-
-      proc.stderr.on('data', (data) => {
-        const msg = data.toString().trim();
-        if (msg) console.warn(`[yt-dlp download] ${msg.slice(0, 200)}`);
+      return pipeYtDlpAudio(id, req, res, {
+        format: 'bestaudio[ext=m4a]/bestaudio/best',
+        logPrefix: '[yt-dlp download]',
+        headers,
+        jsonErrors: true,
       });
-
-      proc.on('error', (err) => {
-        console.error('[yt-dlp download] spawn error:', err.message);
-        if (!res.headersSent) res.status(500).json({ error: 'yt-dlp error: ' + err.message });
-      });
-
-      req.on('close', () => proc.kill());
-      return;
     }
 
     // 3. Last-resort fallback: Innertube iOS client
-    const streamInfo = await getIosStream(id);
+    const streamInfo = await getIosStreamUrl(id);
     if (!streamInfo?.url) {
       return res.status(404).json({ error: 'Audio stream unavailable for download' });
     }
@@ -274,18 +201,15 @@ router.get('/stream/youtube', async (req, res) => {
       throw new Error(`Upstream stream returned ${upstreamResponse.status}`);
     }
 
-    res.setHeader('Content-Type', streamInfo.mimeType || 'audio/mp4');
-    res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Type, X-Estimated-Content-Length');
-    if (streamInfo.filesize) {
-      res.setHeader('Content-Length', streamInfo.filesize);
-    } else if (duration && !isNaN(Number(duration)) && Number(duration) > 0) {
-      res.setHeader('X-Estimated-Content-Length', Math.round(Number(duration) * 16500));
-    }
-
-    upstreamResponse.body.pipe(res);
-    req.on('close', () => {
-      if (upstreamResponse.body?.destroy) upstreamResponse.body.destroy();
-    });
+    pipeUpstreamResponse(
+      req,
+      res,
+      upstreamResponse,
+      streamInfo.mimeType || 'audio/mp4',
+      streamInfo.filesize,
+      duration,
+      `[Downloads iOS ${id}]`
+    );
   } catch (err) {
     console.error('YouTube download stream error:', err);
     if (!res.headersSent) res.status(500).json({ error: err.message });

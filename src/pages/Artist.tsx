@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { getArtist } from '@/api/jiosaavn';
 import { SongCard, SkeletonCard, AlbumCard } from '@/components/Cards';
+import { FALLBACK_ART } from '@/components/ArtworkImage';
 import { ArrowLeft, Play, Users, Heart } from 'lucide-react';
 import { usePlayerStore } from '@/store/playerStore';
 import { useLibraryStore } from '@/store/libraryStore';
@@ -59,10 +60,12 @@ export function ArtistPage() {
       <div className="relative h-64 md:h-80 flex items-end p-6 bg-gradient-to-t from-surface-0 to-transparent">
         <div 
           className="absolute inset-0 z-[-1] opacity-20 bg-cover bg-center blur-2xl" 
-          style={{ backgroundImage: `url(${artist.image || '/placeholder-art.svg'})` }} 
+          style={{ backgroundImage: `url("${artist.image || FALLBACK_ART}")` }} 
         />
         
-        <button 
+        <button
+          type="button"
+          aria-label="Go back"
           onClick={() => navigate(-1)} 
           className="absolute top-6 left-6 btn-icon bg-black/20 hover:bg-black/40 text-white w-10 h-10 rounded-full"
         >
@@ -71,8 +74,8 @@ export function ArtistPage() {
 
         <div className="flex flex-col md:flex-row gap-6 items-center md:items-end w-full pt-16 md:pt-0 text-center md:text-left">
           <img 
-            src={artist.image || '/placeholder-art.svg'} 
-            alt={artist.name} 
+            src={artist.image || FALLBACK_ART} 
+            alt={decodeHtml(artist.name) || 'Artist'} 
             className="w-40 h-40 md:w-52 md:h-52 rounded-full shadow-2xl object-cover border-4 border-surface-0" 
           />
           <div className="flex-1">
@@ -84,7 +87,9 @@ export function ArtistPage() {
             </h1>
             
             <div className="flex items-center gap-4 mt-6 justify-center md:justify-start">
-              <button 
+              <button
+                type="button"
+                aria-label={`Play top songs by ${decodeHtml(artist.name) || 'artist'}`}
                 onClick={handlePlayAll}
                 className="btn-primary w-14 h-14 rounded-full flex items-center justify-center pl-1.5 shadow-glow"
               >
@@ -93,6 +98,8 @@ export function ArtistPage() {
               
               <div className="flex items-center gap-2 bg-white/5 border border-white/10 rounded-full p-1.5">
                 <button
+                  type="button"
+                  aria-label={isSaved ? 'Unfollow artist' : 'Follow artist'}
                   onClick={async () => {
                     if (isSaved) {
                       await unfollowArtistAction(artist.id);
@@ -101,9 +108,9 @@ export function ArtistPage() {
                     }
                   }}
                   className={`w-10 h-10 flex items-center justify-center rounded-full hover:bg-white/10 transition-colors ${
-                    isSaved ? 'text-brand-500' : 'text-white/70 hover:text-white'
+                    isSaved ? 'text-brand-400' : 'text-white/70 hover:text-white'
                   }`}
-                  title="Follow Artist"
+                  title={isSaved ? 'Unfollow Artist' : 'Follow Artist'}
                 >
                   <Heart size={20} fill={isSaved ? 'currentColor' : 'none'} />
                 </button>
@@ -120,10 +127,11 @@ export function ArtistPage() {
             <div className="flex bg-white/5 rounded-full p-1 border border-white/10">
               {sortedSongs.length > 0 && (
                 <button
+                  type="button"
                   onClick={() => setActiveTab('songs')}
                   className={`w-32 py-2 rounded-full text-sm font-semibold transition-all ${
                     activeTab === 'songs' 
-                      ? 'bg-brand-500/10 text-brand-500 border border-brand-500' 
+                      ? 'bg-brand-500/15 text-brand-300 border border-brand-400/60' 
                       : 'text-white/60 hover:text-white border border-transparent'
                   }`}
                 >
@@ -132,10 +140,11 @@ export function ArtistPage() {
               )}
               {sortedAlbums.length > 0 && (
                 <button
+                  type="button"
                   onClick={() => setActiveTab('albums')}
                   className={`w-32 py-2 rounded-full text-sm font-semibold transition-all ${
                     activeTab === 'albums' 
-                      ? 'bg-brand-500/10 text-brand-500 border border-brand-500' 
+                      ? 'bg-brand-500/15 text-brand-300 border border-brand-400/60' 
                       : 'text-white/60 hover:text-white border border-transparent'
                   }`}
                 >

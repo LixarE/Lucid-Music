@@ -1,13 +1,10 @@
 import { create } from 'zustand';
-import type { Song } from '@/api/jiosaavn';
+import { API_BASE_URL } from '@/lib/apiConfig';
 import { saveFile, getDownloadDir, readFile, readDir, deleteFile, getFileUrl } from '@/lib/localFS';
 import { decodeHtml } from '@/utils/text';
+import type { Song, LocalDownloadRecord } from '@/types/media';
 
-export interface DownloadedSong extends Song {
-  downloaded_at: number;
-  streamLocalUrl: string;
-  file_size?: number;
-}
+export type DownloadedSong = LocalDownloadRecord;
 
 const blobToBase64 = (blob: Blob): Promise<string> => {
   return new Promise((resolve, reject) => {
@@ -21,8 +18,11 @@ const blobToBase64 = (blob: Blob): Promise<string> => {
   });
 };
 
-function sanitizeFilename(name: string) {
-  return (name || 'unknown').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').substring(0, 80);
+function sanitizeFilename(name: string): string {
+  return [...(name || 'unknown')]
+    .map(ch => (ch.charCodeAt(0) < 32 || '<>:"/\\|?*'.includes(ch) ? '_' : ch))
+    .join('')
+    .substring(0, 80);
 }
 
 function formatSpeed(bytesPerSec: number): string {
@@ -33,26 +33,22 @@ function formatSpeed(bytesPerSec: number): string {
 }
 
 interface DownloadStore {
-  // Queue state
   queue: Song[];
   isDownloading: boolean;
   currentSong: Song | null;
-  progress: number; // 0 - 100
+  progress: number;
   bytesLoaded: number;
   totalBytes: number;
   downloadSpeed: string;
 
-  // Real-time downloaded items
   downloadedSongs: DownloadedSong[];
   downloadedIds: Set<string>;
   loadingDownloads: boolean;
 
-  // Global UI modal/drawer
   isQueueOpen: boolean;
   setQueueOpen: (open: boolean) => void;
   toggleQueue: () => void;
 
-  // Actions
   addToQueue: (songs: Song | Song[]) => void;
   removeFromQueue: (songId: string) => void;
   clearQueue: () => void;
@@ -77,10 +73,10 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
   loadingDownloads: true,
 
   isQueueOpen: false,
-  setQueueOpen: (open) => set({ isQueueOpen: open }),
+  setQueueOpen: open => set({ isQueueOpen: open }),
   toggleQueue: () => set(state => ({ isQueueOpen: !state.isQueueOpen })),
 
-  markDownloaded: (id) => {
+  markDownloaded: id => {
     set(state => {
       const next = new Set(state.downloadedIds);
       next.add(id);
@@ -88,7 +84,7 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
     });
   },
 
-  removeDownloaded: (id) => {
+  removeDownloaded: id => {
     set(state => {
       const next = new Set(state.downloadedIds);
       next.delete(id);
@@ -108,23 +104,29 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
       const parsedDownloads: DownloadedSong[] = [];
       const ids = new Set<string>();
 
-      await Promise.all(infoFiles.map(async (infoFile) => {
-        try {
-          const raw = await readFile(infoFile, dirPath);
-          if (raw) {
-            const data = JSON.parse(raw as string);
-            const audioFileName = infoFile.replace('.info.json', '.m4a').toLowerCase();
-            const hasAudio = fileSet.has(audioFileName) || (data.id && files.some(f => f.endsWith('.m4a') && f.includes(data.id)));
-            if (hasAudio) {
-              data.streamLocalUrl = '';
-              parsedDownloads.push(data as DownloadedSong);
-              if (data.id) ids.add(data.id);
+      await Promise.all(
+        infoFiles.map(async infoFile => {
+          try {
+            const raw = await readFile(infoFile, dirPath);
+            if (raw) {
+              const data = JSON.parse(raw as string) as Partial<DownloadedSong>;
+              const audioFileName = infoFile.replace('.info.json', '.m4a').toLowerCase();
+              const hasAudio =
+                fileSet.has(audioFileName) ||
+                (Boolean(data.id) && files.some(f => f.endsWith('.m4a') && f.includes(data.id!)));
+              if (hasAudio && data.id) {
+                parsedDownloads.push({
+                  ...(data as DownloadedSong),
+                  streamLocalUrl: '',
+                });
+                ids.add(data.id);
+              }
             }
+          } catch (e) {
+            console.error(`Failed to parse info file: ${infoFile}`, e);
           }
-        } catch (e) {
-          console.error(`Failed to parse info file: ${infoFile}`, e);
-        }
-      }));
+        })
+      );
 
       parsedDownloads.sort((a, b) => b.downloaded_at - a.downloaded_at);
       set({ downloadedSongs: parsedDownloads, downloadedIds: ids, loadingDownloads: false });
@@ -134,7 +136,7 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
     }
   },
 
-  removeDownloadedSong: async (songId: string) => {
+  removeDownloadedSong: async songId => {
     try {
       const dirPath = await getDownloadDir();
       const files = await readDir(dirPath);
@@ -157,7 +159,7 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
     }
   },
 
-  addToQueue: (songs) => {
+  addToQueue: songs => {
     const list = Array.isArray(songs) ? songs : [songs];
     const cleaned = list.map(song => ({
       ...song,
@@ -182,7 +184,7 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
     }
   },
 
-  removeFromQueue: (songId: string) => {
+  removeFromQueue: songId => {
     set(state => ({
       queue: state.queue.filter(s => s.id !== songId),
     }));
@@ -210,19 +212,17 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
       const infoFileName = `${baseFilename}.info.json`;
 
       try {
-        const backendUrl = 'http://localhost:3001/api';
         let streamEndpoint = '';
         if (song.source === 'jiosaavn') {
-          streamEndpoint = `${backendUrl}/downloads/stream/jiosaavn?streamUrl=${encodeURIComponent(song.streamUrl || '')}`;
+          streamEndpoint = `${API_BASE_URL}/downloads/stream/jiosaavn?streamUrl=${encodeURIComponent(song.streamUrl || '')}`;
         } else {
           const durationParam = song.duration ? `&duration=${encodeURIComponent(song.duration)}` : '';
-          streamEndpoint = `${backendUrl}/downloads/stream/youtube?id=${encodeURIComponent(song.id)}${durationParam}`;
+          streamEndpoint = `${API_BASE_URL}/downloads/stream/youtube?id=${encodeURIComponent(song.id)}${durationParam}`;
         }
 
         const res = await fetch(streamEndpoint);
         if (!res.ok) throw new Error(`Failed to fetch stream: ${res.statusText}`);
 
-        // Try getting exact or estimated content-length
         const cl = res.headers.get('content-length');
         const ecl = res.headers.get('x-estimated-content-length');
         let totalSize = cl ? parseInt(cl, 10) : 0;
@@ -230,9 +230,10 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
           totalSize = ecl ? parseInt(ecl, 10) : 0;
         }
 
-        const fallbackEstimated = song.duration && Number(song.duration) > 0
-          ? Math.max(1024 * 1024, Math.round(Number(song.duration) * 16500))
-          : 4.5 * 1024 * 1024;
+        const fallbackEstimated =
+          song.duration && Number(song.duration) > 0
+            ? Math.max(1024 * 1024, Math.round(Number(song.duration) * 16500))
+            : 4.5 * 1024 * 1024;
 
         const targetTotal = totalSize > 0 ? totalSize : fallbackEstimated;
 
@@ -240,7 +241,7 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
         let lastTime = performance.now();
         let lastLoaded = 0;
         let speed = '';
-        const chunks: Uint8Array[] = [];
+        const chunks: BlobPart[] = [];
 
         if (res.body) {
           const reader = res.body.getReader();
@@ -248,7 +249,7 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
             const { done, value } = await reader.read();
             if (done) break;
 
-            chunks.push(value);
+            chunks.push(new Uint8Array(value));
             loaded += value.length;
 
             const now = performance.now();
@@ -260,13 +261,10 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
               lastLoaded = loaded;
             }
 
-            const rawPct = totalSize > 0
-              ? (loaded / totalSize) * 100
-              : (loaded / targetTotal) * 100;
+            const rawPct = totalSize > 0 ? (loaded / totalSize) * 100 : (loaded / targetTotal) * 100;
 
-            const progress = totalSize > 0
-              ? Math.min(99, Math.round(rawPct))
-              : Math.min(98, Math.round(rawPct));
+            const progress =
+              totalSize > 0 ? Math.min(99, Math.round(rawPct)) : Math.min(98, Math.round(rawPct));
 
             set({
               progress,
@@ -298,18 +296,18 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
         const base64Data = await blobToBase64(blob);
         await saveFile(audioFileName, base64Data, dirPath, true);
 
-        const infoData = JSON.stringify({ ...song, downloaded_at: Date.now(), file_size: loaded }, null, 2);
+        const downloadedAt = Date.now();
+        const infoData = JSON.stringify({ ...song, downloaded_at: downloadedAt, file_size: loaded }, null, 2);
         await saveFile(infoFileName, infoData, dirPath, false);
 
         const streamLocalUrl = await getFileUrl(audioFileName, dirPath);
         const newDownloadedSong: DownloadedSong = {
           ...song,
-          downloaded_at: Date.now(),
+          downloaded_at: downloadedAt,
           streamLocalUrl,
           file_size: loaded,
         };
 
-        // Real-time immediate update to downloaded songs & ids
         set(state => ({
           downloadedIds: new Set([...state.downloadedIds, song.id]),
           downloadedSongs: [newDownloadedSong, ...state.downloadedSongs.filter(s => s.id !== song.id)],
@@ -318,7 +316,6 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
         console.error('Failed to download song:', song.title, err);
       }
 
-      // Pop finished song from queue
       set(state => ({ queue: state.queue.slice(1) }));
     }
 

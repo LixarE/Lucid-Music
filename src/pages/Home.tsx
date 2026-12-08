@@ -1,17 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Play, TrendingUp, Clock, Sparkles, Tv2 } from 'lucide-react';
+import { Play, TrendingUp, Clock, Sparkles, Tv2, Settings, type LucideIcon } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { getHomeData, getTrending } from '@/api/jiosaavn';
-import { getRecentlyPlayed, getRecentlyPlayedAlbums, getRecentlyPlayedChannels, type RecentChannel } from '@/api/library';
+import { getRecentlyPlayed, getRecentlyPlayedAlbums, getRecentlyPlayedChannels, type RecentChannel, type RecentlyPlayedAlbum } from '@/api/library';
 import { searchYouTube } from '@/api/youtube';
 import { SongCard, AlbumCard, PlaylistCard, SkeletonCard } from '@/components/Cards';
+import { FALLBACK_ART } from '@/components/ArtworkImage';
 import { SettingsModal } from '@/components/SettingsModal';
-import { usePlayerStore } from '@/store/playerStore';
 import { useScrollRestoration } from '@/hooks/useScrollRestoration';
 import { decodeHtml } from '@/utils/text';
-import type { Song } from '@/api/jiosaavn';
+import type { Album, ImageCandidate, Playlist, RawImageValue, RawPlaylistInput, Song } from '@/types/media';
 
 const container = {
   hidden: { opacity: 0 },
@@ -19,7 +19,23 @@ const container = {
 };
 const item = { hidden: { opacity: 0, y: 20 }, show: { opacity: 1, y: 0 } };
 
-function SectionHeader({ icon: Icon, title, subtitle }: { icon: any; title: string; subtitle?: string }) {
+function resolvePlaylistCover(playlist: Playlist | RawPlaylistInput): string {
+  if (playlist.coverArt) return playlist.coverArt;
+  if (playlist.cover_url) return playlist.cover_url;
+  const rawImage: RawImageValue | undefined = playlist.image;
+  if (typeof rawImage === 'string') return rawImage;
+  if (Array.isArray(rawImage)) {
+    const hq = rawImage.find((img: ImageCandidate) => img.quality === '500x500');
+    return hq?.url || rawImage[2]?.url || rawImage[0]?.url || '';
+  }
+  if (rawImage && typeof rawImage === 'object') {
+    return rawImage.url || rawImage.link || '';
+  }
+  if (typeof playlist.thumbnail === 'string') return playlist.thumbnail;
+  return '';
+}
+
+function SectionHeader({ icon: Icon, title, subtitle }: { icon: LucideIcon; title: string; subtitle?: string }) {
   return (
     <div className="flex items-center gap-3 mb-5">
       <div className="w-8 h-8 rounded-xl bg-brand-500/20 flex items-center justify-center">
@@ -27,7 +43,7 @@ function SectionHeader({ icon: Icon, title, subtitle }: { icon: any; title: stri
       </div>
       <div>
         <h2 className="section-title mb-0">{title}</h2>
-        {subtitle && <p className="text-white/30 text-xs">{subtitle}</p>}
+        {subtitle && <p className="text-white/60 text-xs">{subtitle}</p>}
       </div>
     </div>
   );
@@ -58,18 +74,20 @@ function RecentChannelCard({ channel }: { channel: RecentChannel }) {
   if (typeof finalImage === 'string' && finalImage.startsWith('//')) {
     finalImage = 'https:' + finalImage;
   }
-  const displayImage = finalImage || '/placeholder-art.svg';
+  const displayImage = finalImage || FALLBACK_ART;
 
   return (
-    <div
+    <button
+      type="button"
       onClick={() => navigate(`/youtube/channel/${channel.id || channel.name}`)}
-      className="flex flex-col items-center gap-3 p-3.5 rounded-2xl bg-white/[0.03] border border-white/[0.06] hover:bg-white/[0.07] hover:border-red-500/30 cursor-pointer group sm:transition-all sm:duration-300 sm:hover:-translate-y-1"
+      className="w-full flex flex-col items-center gap-3 p-3.5 rounded-2xl bg-white/[0.03] border border-white/[0.06] hover:bg-white/[0.07] hover:border-red-500/30 cursor-pointer group sm:transition-all sm:duration-300 sm:hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/60"
     >
       <div className="relative w-20 h-20 sm:w-24 sm:h-24">
         <img
           src={displayImage}
-          alt={channel.name}
+          alt={decodeHtml(channel.name) || 'Channel'}
           loading="lazy"
+          referrerPolicy="no-referrer"
           onError={() => setImgError(true)}
           className="w-full h-full object-cover rounded-full border-2 border-white/10 group-hover:border-red-400/50 transition-all shadow-md bg-surface-2"
         />
@@ -79,17 +97,16 @@ function RecentChannelCard({ channel }: { channel: RecentChannel }) {
         <div className="text-sm font-semibold text-white truncate max-w-full group-hover:text-red-300 transition-colors">
           {decodeHtml(channel.name)}
         </div>
-        <div className="text-[11px] text-white/40 flex items-center justify-center gap-1 mt-0.5">
+        <div className="text-[11px] text-white/60 flex items-center justify-center gap-1 mt-0.5">
           <Tv2 size={11} className="text-red-400/80" />
           <span>Channel</span>
         </div>
       </div>
-    </div>
+    </button>
   );
 }
 
 export function HomePage() {
-  const playSong = usePlayerStore(s => s.playSong);
   const [greeting, setGreeting] = useState('');
   const [showSettings, setShowSettings] = useState(false);
   const scrollRef = useScrollRestoration('/home');
@@ -107,7 +124,7 @@ export function HomePage() {
     staleTime: 5 * 60 * 1000,
   });
 
-  const { data: trending, isLoading: trendingLoading } = useQuery({
+  const { isLoading: trendingLoading } = useQuery({
     queryKey: ['trending'],
     queryFn: getTrending,
     staleTime: 5 * 60 * 1000,
@@ -131,7 +148,7 @@ export function HomePage() {
     staleTime: 30 * 1000,
   });
 
-  const charts: any[] = homeData?.charts || trending?.charts || [];
+  const charts: Playlist[] = homeData?.charts || [];
   const modules = homeData?.modules || {};
 
   return (
@@ -152,15 +169,16 @@ export function HomePage() {
             >
               {greeting} <span className="glow-text">✨</span>
             </motion.h1>
-            <p className="text-white/40">Discover what's trending today</p>
+            <p className="text-white/60">Discover what's trending today</p>
           </div>
           
-          <button 
+          <button
+            type="button"
+            aria-label="Open settings"
             onClick={() => setShowSettings(true)}
             className="btn-icon w-10 h-10 bg-white/5 border border-white/10 hover:bg-white/10 text-white/70 hover:text-white"
           >
-            <Sparkles size={20} className="hidden" /> {/* Keep sparkles import active if used elsewhere */}
-            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+            <Settings size={20} />
           </button>
         </div>
 
@@ -174,13 +192,13 @@ export function HomePage() {
               animate="show"
               className="flex flex-row overflow-x-auto no-scrollbar sm:grid sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-4 pb-4 -mx-6 px-6 sm:mx-0 sm:px-0 sm:pb-0"
             >
-              {charts.slice(0, 6).map((chart: any, i: number) => (
+              {charts.slice(0, 6).map((chart: Playlist, i: number) => (
                 <motion.div key={chart.id || i} variants={item} className="min-w-[85vw] sm:min-w-0">
                   <PlaylistCard
                     playlist={{
                       ...chart,
-                      coverArt: typeof chart.image === 'string' ? chart.image : chart.image?.find?.((img: any) => img.quality === '500x500')?.url || chart.image?.[2]?.url || chart.image,
-                      name: chart.name || chart.title,
+                      coverArt: resolvePlaylistCover(chart),
+                      name: chart.name || chart.title || '',
                     }}
                   />
                 </motion.div>
@@ -209,11 +227,11 @@ export function HomePage() {
           <section className="mb-10 page-section">
             <SectionHeader icon={Sparkles} title="Recently Played Albums" subtitle="Jump back into your favorites" />
             <div className="flex flex-row overflow-x-auto no-scrollbar sm:grid sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-4 pb-4 -mx-6 px-6 sm:mx-0 sm:px-0 sm:pb-0">
-              {recentlyPlayedAlbums.map((album: any) => (
+              {recentlyPlayedAlbums.map((album: RecentlyPlayedAlbum) => (
                 <div key={album.id} className="min-w-[40vw] sm:min-w-0">
                   <AlbumCard album={{
                     ...album,
-                    image: album.coverArt || album.image
+                    image: album.coverArt,
                   }} />
                 </div>
               ))}
@@ -230,11 +248,11 @@ export function HomePage() {
               </div>
               <div>
                 <h2 className="section-title mb-0">Recent Channels</h2>
-                <p className="text-white/30 text-xs">YouTube channels you recently tuned into</p>
+                <p className="text-white/60 text-xs">YouTube channels you recently tuned into</p>
               </div>
             </div>
             <div className="flex flex-row overflow-x-auto no-scrollbar sm:grid sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-4 pb-4 -mx-6 px-6 sm:mx-0 sm:px-0 sm:pb-0">
-              {recentChannels.map((channel: any) => (
+              {recentChannels.map((channel: RecentChannel) => (
                 <div key={channel.id || channel.name} className="min-w-[36vw] sm:min-w-0 flex-shrink-0">
                   <RecentChannelCard channel={channel} />
                 </div>
@@ -248,7 +266,7 @@ export function HomePage() {
           <section className="mb-10 page-section">
             <SectionHeader icon={Sparkles} title="New Releases" subtitle="Fresh from the artists" />
             <motion.div variants={container} initial="hidden" animate="show" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-4">
-              {modules.new_releases.data.slice(0, 6).map((album: any, i: number) => (
+              {modules.new_releases.data.slice(0, 6).map((album: Album, i: number) => (
                 <motion.div key={album.id || i} variants={item}>
                   <AlbumCard album={album} />
                 </motion.div>
@@ -262,13 +280,13 @@ export function HomePage() {
           <section className="mb-10 page-section">
             <SectionHeader icon={Play} title="Featured Playlists" subtitle="Curated for you" />
             <motion.div variants={container} initial="hidden" animate="show" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-4">
-              {modules.top_playlists.data.slice(0, 6).map((pl: any, i: number) => (
+              {modules.top_playlists.data.slice(0, 6).map((pl: Playlist, i: number) => (
                 <motion.div key={pl.id || i} variants={item}>
                   <PlaylistCard
                     playlist={{
                       ...pl,
-                      coverArt: typeof pl.image === 'string' ? pl.image : pl.image?.find?.((img: any) => img.quality === '500x500')?.url || pl.image?.[2]?.url || pl.image,
-                      name: pl.name || pl.title,
+                      coverArt: resolvePlaylistCover(pl),
+                      name: pl.name || pl.title || '',
                     }}
                   />
                 </motion.div>
@@ -286,7 +304,7 @@ export function HomePage() {
 
         {/* No content fallback */}
         {!homeLoading && !trendingLoading && charts.length === 0 && (
-          <div className="flex flex-col items-center justify-center py-20 text-white/30 gap-4">
+          <div className="flex flex-col items-center justify-center py-20 text-white/60 gap-4">
             <div className="w-16 h-16 rounded-full bg-white/5 flex items-center justify-center">
               <TrendingUp size={28} />
             </div>

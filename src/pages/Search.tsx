@@ -3,15 +3,29 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Search, X, Music, Disc, Users, ListMusic, Tv2, Clock, Music2 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { searchAll, searchSongs, searchAlbums, searchArtists } from '@/api/jiosaavn';
-import { searchYouTube, searchYouTubeMusic } from '@/api/youtube';
-import { searchYTMusic } from '@/api/ytmusic';
+import { searchYouTube, searchYouTubeMusic, type YouTubeChannelSummary, type YouTubePlaylistSummary } from '@/api/youtube';
+import { searchYTMusic, type YTMusicSearchResult } from '@/api/ytmusic';
 import { addToHistory, getSearchHistory, clearHistory } from '@/api/library';
 import { SongCard, AlbumCard, ArtistCard, SkeletonCard, PlaylistCard } from '@/components/Cards';
-import { usePlayerStore } from '@/store/playerStore';
 import { clsx } from 'clsx';
 import { useDebounce } from '@/hooks/useDebounce';
-
 import { useScrollRestoration } from '@/hooks/useScrollRestoration';
+import type { Album, Artist, Playlist, Song } from '@/types/media';
+
+interface CombinedSearchResults {
+  songs?: Song[];
+  ytmusicSongs?: Song[];
+  albums?: Album[];
+  artists?: Artist[];
+  playlists?: Playlist[];
+  youtube?: {
+    videos: Song[];
+    channels: YouTubeChannelSummary[];
+    playlists: YouTubePlaylistSummary[];
+    musicSongs: Song[];
+  };
+  ytmusic?: YTMusicSearchResult;
+}
 
 const FILTERS = [
   { id: 'all', label: 'All', icon: Search },
@@ -41,13 +55,12 @@ export function SearchPage() {
     setFilter(f);
   };
 
-  const playSong = usePlayerStore(s => s.playSong);
   const debouncedQuery = useDebounce(query, 280);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const { data: results, isLoading } = useQuery({
     queryKey: ['search', debouncedQuery, filter],
-    queryFn: async (): Promise<any> => {
+    queryFn: async (): Promise<CombinedSearchResults | null> => {
       if (!debouncedQuery) return null;
       if (filter === 'all') {
         const [allRes, yt, ytMusic, ytmusicRes] = await Promise.all([
@@ -84,7 +97,7 @@ export function SearchPage() {
       if (filter === 'songs') {
         const [saavn, ytm] = await Promise.all([
           searchSongs(debouncedQuery).catch(() => ({ songs: [] })),
-          searchYTMusic(debouncedQuery, 'songs').catch(() => ({ songs: [] })),
+          searchYTMusic(debouncedQuery, 'songs').catch(() => ({ songs: [], albums: [], artists: [], playlists: [] })),
         ]);
         return {
           songs: saavn.songs || [],
@@ -95,21 +108,21 @@ export function SearchPage() {
       if (filter === 'albums') {
         const [saavn, ytm] = await Promise.all([
           searchAlbums(debouncedQuery).catch(() => ({ albums: [] })),
-          searchYTMusic(debouncedQuery, 'albums').catch(() => ({ albums: [] })),
+          searchYTMusic(debouncedQuery, 'albums').catch(() => ({ songs: [], albums: [], artists: [], playlists: [] })),
         ]);
         return { albums: [...(saavn.albums || []), ...(ytm.albums || [])] };
       }
       if (filter === 'artists') {
         const [saavn, ytm] = await Promise.all([
           searchArtists(debouncedQuery).catch(() => ({ artists: [] })),
-          searchYTMusic(debouncedQuery, 'artists').catch(() => ({ artists: [] })),
+          searchYTMusic(debouncedQuery, 'artists').catch(() => ({ songs: [], albums: [], artists: [], playlists: [] })),
         ]);
         return { artists: [...(saavn.artists || []), ...(ytm.artists || [])] };
       }
       if (filter === 'playlists') {
         const [allRes, ytm] = await Promise.all([
           searchAll(debouncedQuery).catch(() => ({ playlists: [] })),
-          searchYTMusic(debouncedQuery, 'playlists').catch(() => ({ playlists: [] })),
+          searchYTMusic(debouncedQuery, 'playlists').catch(() => ({ songs: [], albums: [], artists: [], playlists: [] })),
         ]);
         return { playlists: [...(allRes.playlists || []), ...(ytm.playlists || [])] };
       }
@@ -140,10 +153,11 @@ export function SearchPage() {
         <div className="mb-6">
           <h1 className="text-2xl font-display font-bold text-white mb-4">Search</h1>
           <div className="relative">
-            <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-white/30" />
+            <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-white/50" />
             <input
               ref={inputRef}
               type="text"
+              aria-label="Search music"
               value={query}
               onChange={e => updateQuery(e.target.value)}
               onKeyDown={handleKeyDown}
@@ -151,7 +165,12 @@ export function SearchPage() {
               className="input-glass pl-11 pr-10"
             />
             {query && (
-              <button onClick={() => updateQuery('')} className="absolute right-3 top-1/2 -translate-y-1/2 btn-icon w-7 h-7 text-white/30">
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => updateQuery('')}
+                className="absolute right-3 top-1/2 -translate-y-1/2 btn-icon w-7 h-7 text-white/60 hover:text-white"
+              >
                 <X size={14} />
               </button>
             )}
@@ -188,8 +207,9 @@ export function SearchPage() {
                   Recent searches
                 </h3>
                 <button
+                  type="button"
                   onClick={() => clearHistory().then(() => refetchHistory())}
-                  className="text-xs text-white/30 hover:text-white/60 transition-colors"
+                  className="text-xs text-white/60 hover:text-white transition-colors"
                 >
                   Clear all
                 </button>
@@ -235,8 +255,8 @@ export function SearchPage() {
                         Songs
                       </h3>
                       <div className="space-y-1">
-                        {results.ytmusic.songs.map((song: any, idx: number) => (
-                          <SongCard key={`ytm-s-${song.id}-${idx}`} song={song} queue={results.ytmusic.songs} index={idx + 1} showIndex compact />
+                        {results.ytmusic.songs.map((song: Song, idx: number) => (
+                          <SongCard key={`ytm-s-${song.id}-${idx}`} song={song} queue={results.ytmusic?.songs} index={idx + 1} showIndex compact />
                         ))}
                       </div>
                     </div>
@@ -246,7 +266,7 @@ export function SearchPage() {
                     <div>
                       <h3 className="text-base font-semibold text-white/80 mb-3">Albums</h3>
                       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-                        {results.ytmusic.albums.map((album: any) => (
+                        {results.ytmusic.albums.map((album: Album) => (
                           <AlbumCard key={`ytm-a-${album.id}`} album={{ ...album, _route: `/ytmusic/album/${album.id}` }} />
                         ))}
                       </div>
@@ -257,7 +277,7 @@ export function SearchPage() {
                     <div>
                       <h3 className="text-base font-semibold text-white/80 mb-3">Artists</h3>
                       <div className="flex flex-wrap gap-2">
-                        {results.ytmusic.artists.map((artist: any) => (
+                        {results.ytmusic.artists.map((artist: Artist) => (
                           <ArtistCard key={`ytm-ar-${artist.id}`} artist={{ ...artist, _route: `/ytmusic/artist/${artist.id}` }} />
                         ))}
                       </div>
@@ -268,7 +288,7 @@ export function SearchPage() {
                     <div>
                       <h3 className="text-base font-semibold text-white/80 mb-3">Playlists</h3>
                       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-                        {results.ytmusic.playlists.map((playlist: any) => (
+                        {results.ytmusic.playlists.map((playlist: Playlist) => (
                           <PlaylistCard key={`ytm-p-${playlist.id}`} playlist={{ ...playlist, _route: `/ytmusic/playlist/${playlist.id}` }} />
                         ))}
                       </div>
@@ -278,9 +298,9 @@ export function SearchPage() {
               )}
 
               {/* Songs */}
-              {(filter === 'all' || filter === 'songs') && ((results.songs?.length > 0) || (results.ytmusicSongs?.length > 0) || (results.ytmusic?.songs?.length > 0)) && (() => {
+              {(filter === 'all' || filter === 'songs') && ((results.songs?.length ?? 0) > 0 || (results.ytmusicSongs?.length ?? 0) > 0 || (results.ytmusic?.songs?.length ?? 0) > 0) && (() => {
                 const jioSongs = results.songs || [];
-                const ytSongs = results.ytmusicSongs?.length > 0 ? results.ytmusicSongs : (results.ytmusic?.songs || []);
+                const ytSongs = (results.ytmusicSongs?.length ?? 0) > 0 ? (results.ytmusicSongs || []) : (results.ytmusic?.songs || []);
                 return (
                   <section className="space-y-6">
                     <h2 className="section-title flex items-center gap-2 mb-0">
@@ -301,7 +321,7 @@ export function SearchPage() {
                           </h3>
                         )}
                         <div className="space-y-1">
-                          {ytSongs.map((song: any, idx: number) => (
+                          {ytSongs.map((song: Song, idx: number) => (
                             <SongCard
                               key={`ytm-song-${song.id}-${idx}`}
                               song={song}
@@ -327,7 +347,7 @@ export function SearchPage() {
                           </h3>
                         )}
                         <div className="space-y-1">
-                          {jioSongs.map((song: any, idx: number) => (
+                          {jioSongs.map((song: Song, idx: number) => (
                             <SongCard key={`saavn-${song.id}-${idx}`} song={song} queue={jioSongs} index={idx + 1} showIndex compact />
                           ))}
                         </div>
@@ -353,8 +373,8 @@ export function SearchPage() {
                         Songs
                       </h3>
                       <div className="space-y-1">
-                        {results.youtube.musicSongs.map((song: any, idx: number) => (
-                          <SongCard key={`ytm-${song.id}-${idx}`} song={song} queue={results.youtube.musicSongs} index={idx + 1} showIndex compact />
+                        {results.youtube.musicSongs.map((song: Song, idx: number) => (
+                          <SongCard key={`ytm-${song.id}-${idx}`} song={song} queue={results.youtube?.musicSongs} index={idx + 1} showIndex compact />
                         ))}
                       </div>
                     </div>
@@ -365,7 +385,7 @@ export function SearchPage() {
                     <div>
                       <h3 className="text-base font-semibold text-white/80 mb-3">Channels</h3>
                       <div className="flex flex-wrap gap-2">
-                        {results.youtube.channels.map((channel: any) => (
+                        {results.youtube.channels.map((channel: YouTubeChannelSummary) => (
                           <ArtistCard key={channel.id} artist={channel} />
                         ))}
                       </div>
@@ -377,7 +397,7 @@ export function SearchPage() {
                     <div>
                       <h3 className="text-base font-semibold text-white/80 mb-3">Playlists</h3>
                       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-                        {results.youtube.playlists.map((playlist: any) => (
+                        {results.youtube.playlists.map((playlist: YouTubePlaylistSummary) => (
                           <PlaylistCard key={playlist.id} playlist={playlist} />
                         ))}
                       </div>
@@ -389,8 +409,8 @@ export function SearchPage() {
                     <div>
                       <h3 className="text-base font-semibold text-white/80 mb-3">Videos</h3>
                       <div className="space-y-1">
-                        {results.youtube.videos.map((video: any, idx: number) => (
-                          <SongCard key={video.id} song={video} queue={results.youtube.videos} index={idx + 1} showIndex compact />
+                        {results.youtube.videos.map((video: Song, idx: number) => (
+                          <SongCard key={video.id} song={video} queue={results.youtube?.videos} index={idx + 1} showIndex compact />
                         ))}
                       </div>
                     </div>
@@ -399,11 +419,11 @@ export function SearchPage() {
               )}
 
               {/* Albums */}
-              {(filter === 'all' || filter === 'albums') && results.albums?.length > 0 && (
+              {(filter === 'all' || filter === 'albums') && (results.albums?.length ?? 0) > 0 && (
                 <section>
                   <h2 className="section-title">Albums</h2>
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-                    {results.albums.map((album: any) => (
+                    {results.albums?.map((album: Album) => (
                       <AlbumCard key={album.id} album={album} />
                     ))}
                   </div>
@@ -411,11 +431,11 @@ export function SearchPage() {
               )}
 
               {/* Artists */}
-              {(filter === 'all' || filter === 'artists') && results.artists?.length > 0 && (
+              {(filter === 'all' || filter === 'artists') && (results.artists?.length ?? 0) > 0 && (
                 <section>
                   <h2 className="section-title">Artists</h2>
                   <div className="flex flex-wrap gap-2">
-                    {results.artists.map((artist: any) => (
+                    {results.artists?.map((artist: Artist) => (
                       <ArtistCard key={artist.id} artist={artist} />
                     ))}
                   </div>
@@ -423,11 +443,11 @@ export function SearchPage() {
               )}
 
               {/* Playlists */}
-              {(filter === 'all' || filter === 'playlists') && results.playlists?.length > 0 && (
+              {(filter === 'all' || filter === 'playlists') && (results.playlists?.length ?? 0) > 0 && (
                 <section>
                   <h2 className="section-title">Playlists</h2>
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-                    {results.playlists.map((playlist: any) => (
+                    {results.playlists?.map((playlist: Playlist) => (
                       <PlaylistCard key={playlist.id} playlist={playlist} />
                     ))}
                   </div>
@@ -447,8 +467,8 @@ export function SearchPage() {
                 !results.ytmusic?.albums?.length &&
                 !results.ytmusic?.artists?.length &&
                 !results.ytmusic?.playlists?.length && (
-                  <div className="text-center py-16 text-white/30">
-                    <Search size={40} className="mx-auto mb-3 opacity-30" />
+                  <div className="text-center py-16 text-white/60">
+                    <Search size={40} className="mx-auto mb-3 opacity-40" />
                     <p>No results for "{debouncedQuery}"</p>
                     <p className="text-sm mt-1">Try searching on YouTube or YT Music tab</p>
                   </div>
@@ -459,8 +479,8 @@ export function SearchPage() {
 
         {/* Empty state */}
         {!debouncedQuery && (!history || history.length === 0) && (
-          <div className="text-center py-16 text-white/25">
-            <Search size={48} className="mx-auto mb-4 opacity-30" />
+          <div className="text-center py-16 text-white/60">
+            <Search size={48} className="mx-auto mb-4 opacity-40" />
             <p className="text-lg font-medium">Search for music</p>
             <p className="text-sm mt-1">Find songs, artists, albums, and YouTube videos</p>
           </div>

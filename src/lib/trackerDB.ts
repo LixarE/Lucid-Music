@@ -1,4 +1,4 @@
-import { openDB } from 'idb';
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 
 export interface PlayEvent {
   id: string; // uuid
@@ -12,11 +12,22 @@ export interface PlayEvent {
   sessionId?: string; // unique per single playback session so mid-song flushes never double-count plays
 }
 
-let dbPromise: Promise<any> | null = null;
+interface TrackerDB extends DBSchema {
+  history: {
+    key: string;
+    value: PlayEvent;
+    indexes: {
+      timestamp: number;
+      songId: string;
+    };
+  };
+}
 
-export const initTrackerDB = async () => {
+let dbPromise: Promise<IDBPDatabase<TrackerDB>> | null = null;
+
+export const initTrackerDB = async (): Promise<IDBPDatabase<TrackerDB>> => {
   if (!dbPromise) {
-    dbPromise = openDB('luids-tracker', 1, {
+    dbPromise = openDB<TrackerDB>('luids-tracker', 1, {
       upgrade(db) {
         if (!db.objectStoreNames.contains('history')) {
           const store = db.createObjectStore('history', { keyPath: 'id' });
@@ -46,7 +57,7 @@ export const addPlayEventsBatch = async (events: PlayEvent[]) => {
 
 export const getAllPlayEvents = async (): Promise<PlayEvent[]> => {
   const db = await initTrackerDB();
-  return db.getAllFromIndex('history', 'timestamp'); // Returns sorted by timestamp
+  return db.getAllFromIndex('history', 'timestamp');
 };
 
 export const getRecentPlayEvents = async (limitCount = 1000): Promise<PlayEvent[]> => {
@@ -58,7 +69,7 @@ export const getRecentPlayEvents = async (limitCount = 1000): Promise<PlayEvent[
     items.push(cursor.value);
     cursor = await cursor.continue();
   }
-  return items.reverse(); // Return in chronological order
+  return items.reverse();
 };
 
 export const clearPlayEvents = async () => {

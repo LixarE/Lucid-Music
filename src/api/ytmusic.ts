@@ -1,64 +1,95 @@
-import axios from 'axios';
+import { apiClient } from '@/lib/apiConfig';
 import { decodeHtml } from '@/utils/text';
+import type {
+  Song,
+  Album,
+  Artist,
+  Playlist,
+  YTMusicSearchResult,
+  RawImageValue,
+  RawSongInput,
+  RawAlbumInput,
+  RawArtistInput,
+  RawPlaylistInput,
+} from '@/types/media';
 
-const api = axios.create({ baseURL: 'http://localhost:3001/api' });
+export type { YTMusicSearchResult };
 
-function normalizeUrl(url: any): string {
-  if (!url || typeof url !== 'string') return '';
-  url = url.trim();
-  if (url.startsWith('//')) return `https:${url}`;
-  return url;
+function normalizeUrl(url?: RawImageValue | null): string {
+  if (!url) return '';
+  let resolved = '';
+  if (typeof url === 'string') {
+    resolved = url;
+  } else if (Array.isArray(url)) {
+    resolved = url[url.length - 1]?.url || url[0]?.url || '';
+  } else {
+    resolved = url.url || url.link || '';
+  }
+  resolved = resolved.trim();
+  if (resolved.startsWith('//')) return `https:${resolved}`;
+  return resolved;
 }
 
-function normalizeSong(s: any): any {
+function normalizeSong(s: RawSongInput): Song {
   return {
-    ...s,
-    source: 'ytmusic' as const,
-    albumArt: normalizeUrl(s.albumArt || s.thumbnail),
-    title: decodeHtml(s.title || ''),
-    artist: decodeHtml(s.artist || ''),
+    ...(s as Partial<Song>),
+    id: String(s.id ?? ''),
+    source: 'ytmusic',
+    albumArt: normalizeUrl(s.albumArt || s.thumbnail || s.image),
+    title: decodeHtml(s.title || s.name || ''),
+    artist: decodeHtml(s.artist || s.channelTitle || ''),
     album: decodeHtml(s.album || ''),
+    duration: Number(s.duration) || 0,
   };
 }
 
-function normalizeAlbum(a: any): any {
+function normalizeAlbum(a: RawAlbumInput): Album {
   const art = normalizeUrl(a.coverArt || a.image || a.thumbnail || a.albumArt);
+  const title = decodeHtml(a.title || a.name || '');
   return {
-    ...a,
+    ...(a as Partial<Album>),
+    id: String(a.id ?? ''),
     source: 'ytmusic',
     image: art,
     coverArt: art,
-    title: decodeHtml(a.title || a.name || ''),
+    title,
     name: decodeHtml(a.name || a.title || ''),
     artist: decodeHtml(a.artist || a.artistName || ''),
+    year: a.year !== undefined ? String(a.year) : undefined,
+    songs: a.songs ? a.songs.map(normalizeSong) : undefined,
   };
 }
 
-function normalizeArtist(a: any): any {
+function normalizeArtist(a: RawArtistInput): Artist {
+  const image = normalizeUrl(a.image || a.thumbnail || a.avatar);
+  const albums = (a.albums || a.topAlbums || []).map(normalizeAlbum);
+  const topSongsRaw = a.topSongs || a.songs;
   return {
-    ...a,
+    ...(a as Partial<Artist>),
+    id: String(a.id ?? ''),
     source: 'ytmusic',
-    image: normalizeUrl(a.image || a.thumbnail || a.avatar),
+    image,
     name: decodeHtml(a.name || a.title || ''),
     title: decodeHtml(a.title || a.name || ''),
+    topSongs: topSongsRaw ? topSongsRaw.map(normalizeSong) : undefined,
+    albums,
+    topAlbums: albums,
   };
 }
 
-function normalizePlaylist(p: any): any {
+function normalizePlaylist(p: RawPlaylistInput): Playlist {
+  const image = normalizeUrl(p.image || p.thumbnail || p.coverArt);
+  const title = decodeHtml(p.title || p.name || '');
   return {
-    ...p,
+    ...(p as Partial<Playlist>),
+    id: String(p.id ?? ''),
     source: 'ytmusic',
-    image: normalizeUrl(p.image || p.thumbnail),
-    title: decodeHtml(p.title || p.name || ''),
+    image,
+    coverArt: p.coverArt || image,
+    title,
     name: decodeHtml(p.name || p.title || ''),
+    songs: p.songs ? p.songs.map(normalizeSong) : undefined,
   };
-}
-
-export interface YTMusicSearchResult {
-  songs: any[];
-  albums: any[];
-  artists: any[];
-  playlists: any[];
 }
 
 export const searchYTMusic = async (
@@ -67,7 +98,12 @@ export const searchYTMusic = async (
   signal?: AbortSignal
 ): Promise<YTMusicSearchResult> => {
   try {
-    const { data } = await api.get('/ytmusic/search', { params: { q, type }, signal });
+    const { data } = await apiClient.get<{
+      songs?: RawSongInput[];
+      albums?: RawAlbumInput[];
+      artists?: RawArtistInput[];
+      playlists?: RawPlaylistInput[];
+    }>('/ytmusic/search', { params: { q, type }, signal });
     return {
       songs: (data.songs || []).map(normalizeSong),
       albums: (data.albums || []).map(normalizeAlbum),
@@ -79,27 +115,28 @@ export const searchYTMusic = async (
   }
 };
 
-export const getYTMusicAlbum = async (id: string): Promise<any> => {
-  const { data } = await api.get(`/ytmusic/album/${encodeURIComponent(id)}`);
+export const getYTMusicAlbum = async (id: string): Promise<Album> => {
+  const { data } = await apiClient.get<RawAlbumInput>(`/ytmusic/album/${encodeURIComponent(id)}`);
   return {
     ...normalizeAlbum(data),
     songs: (data.songs || []).map(normalizeSong),
   };
 };
 
-export const getYTMusicArtist = async (id: string): Promise<any> => {
-  const { data } = await api.get(`/ytmusic/artist/${encodeURIComponent(id)}`);
+export const getYTMusicArtist = async (id: string): Promise<Artist> => {
+  const { data } = await apiClient.get<RawArtistInput>(`/ytmusic/artist/${encodeURIComponent(id)}`);
+  const normalized = normalizeArtist(data);
   const albums = (data.albums || data.topAlbums || []).map(normalizeAlbum);
   return {
-    ...normalizeArtist(data),
+    ...normalized,
     topSongs: (data.topSongs || data.songs || []).map(normalizeSong),
     albums,
     topAlbums: albums,
   };
 };
 
-export const getYTMusicPlaylist = async (id: string): Promise<any> => {
-  const { data } = await api.get(`/ytmusic/playlist/${encodeURIComponent(id)}`);
+export const getYTMusicPlaylist = async (id: string): Promise<Playlist> => {
+  const { data } = await apiClient.get<RawPlaylistInput>(`/ytmusic/playlist/${encodeURIComponent(id)}`);
   return {
     ...normalizePlaylist(data),
     songs: (data.songs || []).map(normalizeSong),
@@ -108,16 +145,18 @@ export const getYTMusicPlaylist = async (id: string): Promise<any> => {
 
 export const getYTMusicSuggestions = async (q: string): Promise<string[]> => {
   try {
-    const { data } = await api.get('/ytmusic/suggestions', { params: { q } });
+    const { data } = await apiClient.get<{ suggestions?: string[] }>('/ytmusic/suggestions', {
+      params: { q },
+    });
     return data.suggestions || [];
   } catch {
     return [];
   }
 };
 
-export const getYTMusicHome = async (): Promise<{ songs: any[] }> => {
+export const getYTMusicHome = async (): Promise<{ songs: Song[] }> => {
   try {
-    const { data } = await api.get('/ytmusic/home');
+    const { data } = await apiClient.get<{ songs?: RawSongInput[] }>('/ytmusic/home');
     return { songs: (data.songs || []).map(normalizeSong) };
   } catch {
     return { songs: [] };

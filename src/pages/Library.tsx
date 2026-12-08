@@ -1,18 +1,14 @@
 ﻿import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Plus, Heart, Disc, Users, ListMusic, Trash2, X, Check, Edit3, Pin, PinOff, Download, Layers } from 'lucide-react';
-import { useQuery } from '@tanstack/react-query';
-import { getPlaylistSongs } from '@/api/library';
+import { Plus, Heart, Disc, Users, ListMusic, X, Check, Pin, Download } from 'lucide-react';
 import { useLibraryStore } from '@/store/libraryStore';
 import { MASTER_PLAYLIST_ID } from '@/lib/libraryDB';
 import { SongCard, AlbumCard, ArtistCard, PlaylistCard } from '@/components/Cards';
 import { ImportPlaylistModal } from '@/components/ImportPlaylistModal';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
-import { usePlayerStore } from '@/store/playerStore';
 import { useScrollRestoration } from '@/hooks/useScrollRestoration';
 import { clsx } from 'clsx';
-import type { Song } from '@/api/jiosaavn';
 
 const TABS = [
   { id: 'playlists', label: 'Playlists', icon: ListMusic },
@@ -27,10 +23,15 @@ function CreatePlaylistModal({ onClose, onCreated }: { onClose: () => void; onCr
   const { createNewPlaylist } = useLibraryStore();
 
   useEffect(() => {
-    console.log('[DEBUG UI] Playlists in store:', useLibraryStore.getState().playlists);
-  }, []);
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
 
-  const handleCreate = async () => {
+  const handleCreate = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (!name.trim()) return;
     await createNewPlaylist(name.trim(), desc.trim());
     onCreated();
@@ -46,6 +47,9 @@ function CreatePlaylistModal({ onClose, onCreated }: { onClose: () => void; onCr
       onClick={onClose}
     >
       <motion.div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="create-playlist-title"
         initial={{ scale: 0.9, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
         exit={{ scale: 0.9, opacity: 0 }}
@@ -53,29 +57,40 @@ function CreatePlaylistModal({ onClose, onCreated }: { onClose: () => void; onCr
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-5">
-          <h2 className="text-xl font-bold text-white">Create Playlist</h2>
-          <button onClick={onClose} className="btn-icon w-8 h-8 text-white/50"><X size={18} /></button>
-        </div>
-        <input
-          type="text"
-          value={name}
-          onChange={e => setName(e.target.value)}
-          placeholder="Playlist name"
-          className="input-glass mb-3"
-          autoFocus
-        />
-        <textarea
-          value={desc}
-          onChange={e => setDesc(e.target.value)}
-          placeholder="Description (optional)"
-          className="input-glass mb-5 resize-none h-20"
-        />
-        <div className="flex gap-3">
-          <button onClick={onClose} className="btn-ghost flex-1 justify-center">Cancel</button>
-          <button onClick={handleCreate} disabled={!name.trim()} className="btn-primary flex-1 justify-center disabled:opacity-50">
-            <Check size={16} /> Create
+          <h2 id="create-playlist-title" className="text-xl font-bold text-white">Create Playlist</h2>
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={onClose}
+            className="btn-icon w-8 h-8 text-white/60 hover:text-white"
+          >
+            <X size={18} />
           </button>
         </div>
+        <form onSubmit={handleCreate}>
+          <input
+            type="text"
+            aria-label="Playlist name"
+            value={name}
+            onChange={e => setName(e.target.value)}
+            placeholder="Playlist name"
+            className="input-glass mb-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/60"
+            autoFocus
+          />
+          <textarea
+            aria-label="Playlist description"
+            value={desc}
+            onChange={e => setDesc(e.target.value)}
+            placeholder="Description (optional)"
+            className="input-glass mb-5 resize-none h-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/60"
+          />
+          <div className="flex gap-3">
+            <button type="button" onClick={onClose} className="btn-ghost flex-1 justify-center">Cancel</button>
+            <button type="submit" disabled={!name.trim()} className="btn-primary flex-1 justify-center disabled:opacity-50">
+              <Check size={16} /> Create
+            </button>
+          </div>
+        </form>
       </motion.div>
     </motion.div>
   );
@@ -87,12 +102,7 @@ export function LibraryPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
-  const playSong = usePlayerStore(s => s.playSong);
-  const { likedSongs, playlists, followedArtists, savedAlbums, isLoaded, loadLibrary, removePlaylist, togglePlaylistPin } = useLibraryStore();
-
-  useEffect(() => {
-    console.log('[DEBUG UI] Playlists in store:', playlists);
-  }, [playlists]);
+  const { likedSongs, playlists, followedArtists, savedAlbums, isLoaded, loadLibrary, removePlaylist } = useLibraryStore();
 
   useEffect(() => {
     if (!isLoaded) {
@@ -100,7 +110,6 @@ export function LibraryPage() {
     }
   }, [isLoaded, loadLibrary]);
 
-  const handleLikedPlay = (song: Song) => playSong(song, likedSongs);
   const scrollRef = useScrollRestoration('/library');
 
   return (
@@ -149,10 +158,10 @@ export function LibraryPage() {
         {activeTab === 'playlists' && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
             {playlists.filter(p => p.id !== MASTER_PLAYLIST_ID).length === 0 && playlists.length === 0 ? (
-              <div className="text-center py-16 text-white/30">
-                <ListMusic size={48} className="mx-auto mb-4 opacity-30" />
+              <div className="text-center py-16 text-white/60">
+                <ListMusic size={48} className="mx-auto mb-4 opacity-40" />
                 <p>No playlists yet</p>
-                <button onClick={() => setShowCreate(true)} className="btn-primary mt-4">
+                <button type="button" onClick={() => setShowCreate(true)} className="btn-primary mt-4">
                   <Plus size={16} /> Create your first playlist
                 </button>
               </div>
@@ -184,8 +193,8 @@ export function LibraryPage() {
         {activeTab === 'liked' && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
             {likedSongs.length === 0 ? (
-              <div className="text-center py-16 text-white/30">
-                <Heart size={48} className="mx-auto mb-4 opacity-30" />
+              <div className="text-center py-16 text-white/60">
+                <Heart size={48} className="mx-auto mb-4 opacity-40" />
                 <p>No liked songs yet</p>
                 <p className="text-sm mt-1">Heart a song while it's playing</p>
               </div>
@@ -203,8 +212,8 @@ export function LibraryPage() {
         {activeTab === 'albums' && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
             {savedAlbums.length === 0 ? (
-              <div className="text-center py-16 text-white/30">
-                <Disc size={48} className="mx-auto mb-4 opacity-30" />
+              <div className="text-center py-16 text-white/60">
+                <Disc size={48} className="mx-auto mb-4 opacity-40" />
                 <p>No saved albums</p>
               </div>
             ) : (
@@ -219,8 +228,8 @@ export function LibraryPage() {
         {activeTab === 'artists' && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
             {followedArtists.length === 0 ? (
-              <div className="text-center py-16 text-white/30">
-                <Users size={48} className="mx-auto mb-4 opacity-30" />
+              <div className="text-center py-16 text-white/60">
+                <Users size={48} className="mx-auto mb-4 opacity-40" />
                 <p>No followed artists</p>
               </div>
             ) : (

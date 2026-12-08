@@ -1,127 +1,210 @@
-import axios from 'axios';
+import { apiClient, resolveBackendUrl } from '@/lib/apiConfig';
 import { decodeHtml } from '@/utils/text';
-import { Capacitor } from '@capacitor/core';
+import type {
+  Song,
+  Artist,
+  Playlist,
+  RawSongInput,
+  RawArtistInput,
+  RawPlaylistInput,
+  RawImageValue,
+} from '@/types/media';
 
-const api = axios.create({ baseURL: 'http://localhost:3001/api' });
-const isAndroid = Capacitor.getPlatform() === 'android';
-
-function normalizeUrl(url: any): string {
-  if (!url || typeof url !== 'string') return '';
-  url = url.trim();
-  if (url.startsWith('//')) return `https:${url}`;
-  return url;
+export interface YouTubeChannelSummary extends Artist {
+  thumbnail?: string;
+  avatar?: string;
 }
 
-export const searchYouTube = async (q: string, signal?: AbortSignal): Promise<{ videos: any[], channels: any[], playlists: any[] }> => {
-  const { data } = await api.get('/youtube/search', { params: { q }, signal });
-  const res = data.results || (data.videos ? data : { videos: [], channels: [], playlists: [] });
-  return {
-    videos: (res.videos || []).map((v: any) => ({
-      ...v,
-      albumArt: normalizeUrl(v.albumArt || v.thumbnail),
-      title: decodeHtml(v.title),
-      artist: decodeHtml(v.artist || v.channelTitle || v.author),
-    })),
-    channels: (res.channels || []).map((c: any) => {
-      const img = normalizeUrl(c.image || c.thumbnail || c.avatar || (Array.isArray(c.thumbnails) ? c.thumbnails[0]?.url : ''));
-      return {
-        ...c,
-        image: img,
-        thumbnail: img,
-        avatar: img,
-        name: decodeHtml(c.name || c.title),
-        title: decodeHtml(c.title || c.name),
-      };
-    }),
-    playlists: (res.playlists || []).map((p: any) => ({
-      ...p,
-      image: normalizeUrl(p.image || p.thumbnail),
-      title: decodeHtml(p.title || p.name),
-      name: decodeHtml(p.name || p.title),
-    })),
-  };
-};
+export interface YouTubePlaylistSummary extends Playlist {
+  image: string;
+  thumbnail?: string;
+}
 
-export const searchYouTubeMusic = async (q: string, signal?: AbortSignal): Promise<{ songs: any[] }> => {
-  try {
-    const { data } = await api.get('/youtube/music/search', { params: { q, limit: 20 }, signal });
-    return {
-      songs: (data.songs || []).map((s: any) => ({
-        ...s,
-        albumArt: normalizeUrl(s.albumArt || s.thumbnail),
-        title: decodeHtml(s.title),
-        artist: decodeHtml(s.artist || s.channelTitle || ''),
-      })),
-    };
-  } catch {
-    return { songs: [] };
-  }
-};
+export interface YouTubeChannelDetails {
+  id: string;
+  name: string;
+  image: string;
+  thumbnail: string;
+  avatar: string;
+  videos: Song[];
+}
 
-export const getYouTubeTrending = async (): Promise<{ videos: any[] }> => {
-  try {
-    const { data } = await api.get('/youtube/trending');
-    return {
-      videos: (data.videos || []).map((v: any) => ({
-        ...v,
-        albumArt: normalizeUrl(v.albumArt || v.thumbnail),
-        title: decodeHtml(v.title),
-        artist: decodeHtml(v.artist || ''),
-      })),
-    };
-  } catch {
-    return { videos: [] };
-  }
-};
+export interface YouTubePlaylistDetails {
+  id: string;
+  title: string;
+  name: string;
+  image?: string;
+  coverArt?: string;
+  songs: Song[];
+}
 
-export const getYouTubeChannel = async (channelId: string) => {
-  const { data } = await api.get(`/youtube/channel/${channelId}`);
-  const image = normalizeUrl(data.image || data.thumbnail || data.avatar);
-  return {
-    ...data,
-    image,
-    thumbnail: image,
-    avatar: image,
-    videos: (data.videos || []).map((v: any) => ({
-      ...v,
-      albumArt: normalizeUrl(v.albumArt || v.thumbnail),
-      title: decodeHtml(v.title),
-      artist: decodeHtml(v.artist || data.name || ''),
-    })),
-  };
-};
-
-export const getYouTubePlaylist = async (playlistId: string) => {
-  const { data } = await api.get(`/youtube/playlist/${playlistId}`);
-  return {
-    ...data,
-    title: decodeHtml(data.title || ''),
-    songs: (data.songs || []).map((v: any) => ({
-      ...v,
-      title: decodeHtml(v.title),
-      artist: decodeHtml(v.artist || ''),
-    })),
-  };
-};
-
-export const getYouTubeStream = async (videoId: string, forceRefresh = false, title?: string, artist?: string): Promise<{
+export interface YouTubeStreamResponse {
   streamUrl: string;
   title: string;
   artist: string;
   duration: number;
   thumbnail: string;
   method?: string;
+}
+
+function normalizeUrl(url?: RawImageValue | null): string {
+  if (!url) return '';
+  let resolved = '';
+  if (typeof url === 'string') {
+    resolved = url;
+  } else if (Array.isArray(url)) {
+    resolved = url[url.length - 1]?.url || url[0]?.url || '';
+  } else {
+    resolved = url.url || url.link || '';
+  }
+  resolved = resolved.trim();
+  if (resolved.startsWith('//')) return `https:${resolved}`;
+  return resolved;
+}
+
+function normalizeYouTubeVideo(v: RawSongInput, fallbackArtist = ''): Song {
+  return {
+    ...(v as Partial<Song>),
+    id: String(v.id ?? ''),
+    source: v.source === 'ytmusic' ? 'ytmusic' : 'youtube',
+    albumArt: normalizeUrl(v.albumArt || v.thumbnail || v.image),
+    title: decodeHtml(v.title || v.name || ''),
+    artist: decodeHtml(v.artist || v.channelTitle || v.author || fallbackArtist),
+    album: decodeHtml(v.album || ''),
+    duration: Number(v.duration) || 0,
+  };
+}
+
+export const searchYouTube = async (
+  q: string,
+  signal?: AbortSignal
+): Promise<{
+  videos: Song[];
+  channels: YouTubeChannelSummary[];
+  playlists: YouTubePlaylistSummary[];
 }> => {
+  const { data } = await apiClient.get<{
+    results?: { videos?: RawSongInput[]; channels?: RawArtistInput[]; playlists?: RawPlaylistInput[] };
+    videos?: RawSongInput[];
+    channels?: RawArtistInput[];
+    playlists?: RawPlaylistInput[];
+  }>('/youtube/search', { params: { q }, signal });
+
+  const res = data.results || (data.videos ? data : { videos: [], channels: [], playlists: [] });
+  return {
+    videos: (res.videos || []).map(v => normalizeYouTubeVideo(v)),
+    channels: (res.channels || []).map(c => {
+      const img = normalizeUrl(
+        c.image || c.thumbnail || c.avatar || (Array.isArray(c.thumbnails) ? c.thumbnails[0]?.url : '')
+      );
+      const name = decodeHtml(c.name || c.title || '');
+      return {
+        ...(c as Partial<YouTubeChannelSummary>),
+        id: String(c.id ?? ''),
+        image: img,
+        thumbnail: img,
+        avatar: img,
+        name,
+        title: decodeHtml(c.title || c.name || ''),
+      };
+    }),
+    playlists: (res.playlists || []).map(p => {
+      const img = normalizeUrl(p.image || p.thumbnail);
+      return {
+        ...(p as Partial<YouTubePlaylistSummary>),
+        id: String(p.id ?? ''),
+        image: img,
+        title: decodeHtml(p.title || p.name || ''),
+        name: decodeHtml(p.name || p.title || ''),
+      };
+    }),
+  };
+};
+
+export const searchYouTubeMusic = async (
+  q: string,
+  signal?: AbortSignal
+): Promise<{ songs: Song[] }> => {
+  try {
+    const { data } = await apiClient.get<{ songs?: RawSongInput[] }>('/youtube/music/search', {
+      params: { q, limit: 20 },
+      signal,
+    });
+    return {
+      songs: (data.songs || []).map(s => normalizeYouTubeVideo(s)),
+    };
+  } catch {
+    return { songs: [] };
+  }
+};
+
+export const getYouTubeTrending = async (): Promise<{ videos: Song[] }> => {
+  try {
+    const { data } = await apiClient.get<{ videos?: RawSongInput[] }>('/youtube/trending');
+    return {
+      videos: (data.videos || []).map(v => normalizeYouTubeVideo(v)),
+    };
+  } catch {
+    return { videos: [] };
+  }
+};
+
+export const getYouTubeChannel = async (channelId: string): Promise<YouTubeChannelDetails> => {
+  const { data } = await apiClient.get<{
+    id?: string;
+    name?: string;
+    image?: RawImageValue;
+    thumbnail?: RawImageValue;
+    avatar?: RawImageValue;
+    videos?: RawSongInput[];
+  }>(`/youtube/channel/${channelId}`);
+  const image = normalizeUrl(data.image || data.thumbnail || data.avatar);
+  const name = decodeHtml(data.name || '');
+  return {
+    id: String(data.id || channelId),
+    name,
+    image,
+    thumbnail: image,
+    avatar: image,
+    videos: (data.videos || []).map(v => normalizeYouTubeVideo(v, name)),
+  };
+};
+
+export const getYouTubePlaylist = async (playlistId: string): Promise<YouTubePlaylistDetails> => {
+  const { data } = await apiClient.get<{
+    id?: string;
+    title?: string;
+    name?: string;
+    image?: RawImageValue;
+    coverArt?: string;
+    songs?: RawSongInput[];
+  }>(`/youtube/playlist/${playlistId}`);
+  const title = decodeHtml(data.title || data.name || '');
+  const image = normalizeUrl(data.image || data.coverArt);
+  return {
+    id: String(data.id || playlistId),
+    title,
+    name: decodeHtml(data.name || data.title || ''),
+    image,
+    coverArt: data.coverArt || image,
+    songs: (data.songs || []).map(v => normalizeYouTubeVideo(v)),
+  };
+};
+
+export const getYouTubeStream = async (
+  videoId: string,
+  forceRefresh = false,
+  title?: string,
+  artist?: string
+): Promise<YouTubeStreamResponse> => {
   const params: Record<string, string> = { videoId };
   if (forceRefresh) params._bust = String(Date.now());
   if (title) params.title = title;
   if (artist) params.artist = artist;
-  const { data } = await api.get('/youtube/stream', { params });
-  let streamUrl = data.streamUrl;
-  // Convert relative proxy path to full localhost URL on all platforms (Android & Desktop)
-  if (streamUrl && streamUrl.startsWith('/')) {
-    streamUrl = `http://localhost:3001${streamUrl}`;
-  }
+
+  const { data } = await apiClient.get<YouTubeStreamResponse>('/youtube/stream', { params });
+  const streamUrl = resolveBackendUrl(data.streamUrl || '');
+
   return {
     ...data,
     streamUrl,
@@ -130,12 +213,11 @@ export const getYouTubeStream = async (videoId: string, forceRefresh = false, ti
   };
 };
 
-export const getYouTubeInfo = async (videoId: string) => {
-  const { data } = await api.get('/youtube/info', { params: { videoId } });
+export const getYouTubeInfo = async (videoId: string): Promise<RawSongInput> => {
+  const { data } = await apiClient.get<RawSongInput>('/youtube/info', { params: { videoId } });
   return data;
 };
 
-// Flush stream cache for a video (or all)
-export const clearYouTubeCache = async (videoId?: string) => {
-  await api.delete('/youtube/cache', { params: videoId ? { videoId } : undefined });
+export const clearYouTubeCache = async (videoId?: string): Promise<void> => {
+  await apiClient.delete('/youtube/cache', { params: videoId ? { videoId } : undefined });
 };

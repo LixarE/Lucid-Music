@@ -28,7 +28,8 @@ function initIntlPolyfill() {
         try {
           const d = date instanceof Date ? date : new Date(date || Date.now());
           return d.toISOString();
-        } catch (e) {
+        } catch (err) {
+          console.warn('[IntlPolyfill] Invalid date fallback:', err.message);
           return new Date().toISOString();
         }
       };

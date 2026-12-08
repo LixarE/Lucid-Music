@@ -60,7 +60,7 @@ class EmbeddingService {
 
     this.initPromise = (async () => {
       try {
-        const { pipeline, env } = await import('@xenova/transformers');
+        const { pipeline } = await import('@xenova/transformers');
         // Point cache to backend node_modules/@xenova/transformers/.cache
         const extractor = await pipeline('feature-extraction', this.modelName, {
           quantized: true,

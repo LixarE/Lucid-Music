@@ -4,10 +4,28 @@ import type { PlayEvent } from '@/lib/trackerDB';
 import { db, auth } from '@/lib/firebase';
 import { collection, addDoc, getDocs, query, orderBy } from 'firebase/firestore';
 
+interface FirestoreTimestampLike {
+  toMillis?: () => number;
+  seconds?: number;
+}
+
+interface FirestorePlayEventDoc {
+  id?: string;
+  songId?: string;
+  title?: string;
+  artist?: string;
+  albumArt?: string;
+  timestamp?: number | string | FirestoreTimestampLike;
+  listenDuration?: number;
+  duration?: number;
+  source?: string;
+  sessionId?: string;
+}
+
 interface TrackerState {
   events: PlayEvent[];
   isLoading: boolean;
-  
+
   loadEvents: () => Promise<void>;
   logPlay: (event: Omit<PlayEvent, 'id' | 'timestamp'>) => Promise<void>;
   syncFromFirebase: () => Promise<void>;
@@ -24,7 +42,10 @@ export const useTrackerStore = create<TrackerState>((set, get) => ({
       const localEvents = rawEvents.map(e => ({
         ...e,
         id: e.id || crypto.randomUUID(),
-        timestamp: typeof e.timestamp === 'number' && !isNaN(e.timestamp) ? e.timestamp : Number(e.timestamp) || Date.now(),
+        timestamp:
+          typeof e.timestamp === 'number' && !isNaN(e.timestamp)
+            ? e.timestamp
+            : Number(e.timestamp) || Date.now(),
         listenDuration: Number(e.listenDuration) || 0,
       }));
       set({ events: localEvents, isLoading: false });
@@ -34,19 +55,17 @@ export const useTrackerStore = create<TrackerState>((set, get) => ({
     }
   },
 
-  logPlay: async (eventData) => {
+  logPlay: async eventData => {
     const rawEvent: PlayEvent = {
       ...eventData,
       id: crypto.randomUUID(),
       timestamp: Date.now(),
     };
 
-    // Remove undefined values to prevent Firestore crashes
     const event = Object.fromEntries(
-      Object.entries(rawEvent).filter(([_, v]) => v !== undefined)
+      Object.entries(rawEvent).filter(([, v]) => v !== undefined)
     ) as PlayEvent;
 
-    // Save locally
     try {
       await addPlayEvent(event);
       set(state => ({ events: [...state.events, event] }));
@@ -54,7 +73,6 @@ export const useTrackerStore = create<TrackerState>((set, get) => ({
       console.error('Local IDB save failed', e);
     }
 
-    // Sync to Firebase if logged in
     const user = auth.currentUser;
     if (user && db) {
       try {
@@ -74,19 +92,23 @@ export const useTrackerStore = create<TrackerState>((set, get) => ({
       const historyRef = collection(db, `users/${user.uid}/history`);
       const q = query(historyRef, orderBy('timestamp', 'asc'));
       const snapshot = await getDocs(q);
-      
-      const remoteEvents = snapshot.docs.map(doc => {
-        const data = doc.data() as any;
-        const id = data.id || doc.id || crypto.randomUUID();
-        let ts = data.timestamp;
-        if (ts && typeof ts === 'object' && typeof ts.toMillis === 'function') {
-          ts = ts.toMillis();
-        } else if (ts && typeof ts === 'object' && typeof ts.seconds === 'number') {
-          ts = ts.seconds * 1000;
-        } else if (typeof ts === 'string') {
-          const parsed = new Date(ts).getTime();
+
+      const remoteEvents: PlayEvent[] = snapshot.docs.map(docSnap => {
+        const data = docSnap.data() as FirestorePlayEventDoc;
+        const id = data.id || docSnap.id || crypto.randomUUID();
+        const rawTs = data.timestamp;
+        let ts: number;
+
+        if (rawTs && typeof rawTs === 'object' && typeof rawTs.toMillis === 'function') {
+          ts = rawTs.toMillis();
+        } else if (rawTs && typeof rawTs === 'object' && typeof rawTs.seconds === 'number') {
+          ts = rawTs.seconds * 1000;
+        } else if (typeof rawTs === 'string') {
+          const parsed = new Date(rawTs).getTime();
           ts = isNaN(parsed) ? Date.now() : parsed;
-        } else if (typeof ts !== 'number' || isNaN(ts)) {
+        } else if (typeof rawTs === 'number' && !isNaN(rawTs)) {
+          ts = rawTs;
+        } else {
           ts = Date.now();
         }
 
@@ -100,13 +122,13 @@ export const useTrackerStore = create<TrackerState>((set, get) => ({
           listenDuration: Number(data.listenDuration ?? data.duration ?? 0),
           source: data.source,
           sessionId: data.sessionId,
-        } as PlayEvent;
+        };
       });
 
       const localEvents = await getAllPlayEvents();
       const localIds = new Set(localEvents.map(e => e.id));
       const toAdd = remoteEvents.filter(re => !localIds.has(re.id));
-      
+
       if (toAdd.length > 0) {
         await addPlayEventsBatch(toAdd);
         await get().loadEvents();
@@ -114,5 +136,5 @@ export const useTrackerStore = create<TrackerState>((set, get) => ({
     } catch (e) {
       console.error('Failed to sync from Firebase', e);
     }
-  }
+  },
 }));

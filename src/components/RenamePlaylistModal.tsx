@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
 import { X, Check } from 'lucide-react';
 import { useLibraryStore } from '@/store/libraryStore';
 import { updatePlaylist } from '@/api/library';
 import { useQueryClient } from '@tanstack/react-query';
+import { ModalDialog } from './ModalDialog';
 
 interface RenamePlaylistModalProps {
   isOpen: boolean;
@@ -23,95 +23,92 @@ export function RenamePlaylistModal({ isOpen, onClose, playlistId, initialName }
     setName(initialName);
   }, [initialName, isOpen]);
 
-  const handleSave = async () => {
-    if (!name.trim() || name === initialName) {
+  const handleSave = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!name.trim() || name.trim() === initialName) {
       onClose();
       return;
     }
-    
+
     setIsSaving(true);
     try {
       await updatePlaylist(playlistId, { name: name.trim() });
-      await loadLibrary(); // Refresh the store
+      await loadLibrary();
       await queryClient.invalidateQueries({ queryKey: ['local-playlist', playlistId] });
       onClose();
-    } catch (e) {
-      console.error(e);
+    } catch (err) {
+      console.error(err);
     } finally {
       setIsSaving(false);
     }
   };
 
   return (
-    <AnimatePresence>
-      {isOpen && (
-        <>
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={onClose}
-            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+    <ModalDialog
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open && !isSaving) onClose();
+      }}
+      title="Rename Playlist"
+      description="Enter a new name for this playlist"
+      zIndexClassName="z-[200]"
+      disableOutsideClose={isSaving}
+      contentClassName="bg-surface-50 w-full max-w-md rounded-2xl border border-white/10 p-6 shadow-2xl relative"
+    >
+      <button
+        type="button"
+        onClick={onClose}
+        disabled={isSaving}
+        aria-label="Close"
+        className="absolute top-4 right-4 w-9 h-9 rounded-full bg-white/5 hover:bg-white/10 text-white/60 hover:text-white flex items-center justify-center active:scale-[0.96] transition-all duration-150 ease-out disabled:opacity-50"
+      >
+        <X size={18} aria-hidden="true" />
+      </button>
+
+      <h2 className="text-xl font-bold text-white mb-6">Rename Playlist</h2>
+
+      <form onSubmit={handleSave} className="space-y-4">
+        <div>
+          <label
+            htmlFor="rename-playlist-input"
+            className="block text-xs font-medium text-white/55 uppercase tracking-wider mb-2"
           >
-            <motion.div
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              onClick={(e) => e.stopPropagation()}
-              className="bg-surface-0 w-full max-w-md rounded-2xl border border-white/10 p-6 shadow-2xl relative"
-            >
-              <button
-                onClick={onClose}
-                className="absolute top-4 right-4 text-white/40 hover:text-white transition-colors"
-              >
-                <X size={20} />
-              </button>
-              
-              <h2 className="text-xl font-bold text-white mb-6">Rename Playlist</h2>
-              
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-xs font-medium text-white/50 uppercase tracking-wider mb-2">
-                    Name
-                  </label>
-                  <input
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleSave();
-                    }}
-                    placeholder="My Awesome Playlist"
-                    className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white placeholder-white/20 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 transition-all"
-                    autoFocus
-                  />
-                </div>
-                
-                <div className="flex justify-end gap-3 mt-6">
-                  <button
-                    onClick={onClose}
-                    className="px-5 py-2.5 rounded-full text-sm font-semibold text-white/70 hover:text-white hover:bg-white/5 transition-colors"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={handleSave}
-                    disabled={isSaving || !name.trim()}
-                    className="px-6 py-2.5 rounded-full text-sm font-semibold text-white bg-brand-500 hover:bg-brand-600 shadow-glow transition-colors disabled:opacity-50 flex items-center gap-2"
-                  >
-                    {isSaving ? (
-                      <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                    ) : (
-                      <Check size={16} />
-                    )}
-                    Save
-                  </button>
-                </div>
-              </div>
-            </motion.div>
-          </motion.div>
-        </>
-      )}
-    </AnimatePresence>
+            Name
+          </label>
+          <input
+            id="rename-playlist-input"
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="My Awesome Playlist"
+            className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-base sm:text-sm text-white placeholder-white/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/60 focus:border-brand-500 transition-all"
+            autoFocus
+          />
+        </div>
+
+        <div className="flex justify-end gap-3 mt-6">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={isSaving}
+            className="px-5 py-2.5 rounded-full text-sm font-semibold text-white/75 hover:text-white hover:bg-white/5 active:scale-[0.96] transition-all duration-150 ease-out disabled:opacity-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={isSaving || !name.trim()}
+            className="px-6 py-2.5 rounded-full text-sm font-semibold text-white bg-brand-500 hover:bg-brand-600 shadow-glow active:scale-[0.96] transition-all duration-150 ease-out disabled:opacity-50 flex items-center gap-2"
+          >
+            {isSaving ? (
+              <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+            ) : (
+              <Check size={16} aria-hidden="true" />
+            )}
+            Save
+          </button>
+        </div>
+      </form>
+    </ModalDialog>
   );
 }

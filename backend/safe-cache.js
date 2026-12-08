@@ -8,24 +8,31 @@ class SafeCache {
     if (this.dir) {
       try {
         if (!fs.existsSync(this.dir)) fs.mkdirSync(this.dir, { recursive: true });
-      } catch (e) {
+      } catch (err) {
+        console.warn('[SafeCache] Cache directory unavailable:', err.message);
         this.dir = null;
       }
     }
+  }
+
+  _filePath(key) {
+    const safeKey = encodeURIComponent(String(key || '')).slice(0, 100);
+    return path.join(this.dir, safeKey);
   }
 
   async get(key) {
     if (this.map.has(key)) return this.map.get(key);
     if (this.dir) {
       try {
-        const safeKey = encodeURIComponent(String(key || '')).slice(0, 100);
-        const filePath = path.join(this.dir, safeKey);
+        const filePath = this._filePath(key);
         if (fs.existsSync(filePath)) {
           const buf = (await fs.promises.readFile(filePath)).buffer;
           this.map.set(key, buf);
           return buf;
         }
-      } catch (e) {}
+      } catch (err) {
+        if (err.code !== 'ENOENT') console.warn('[SafeCache] Read error:', err.message);
+      }
     }
     return undefined;
   }
@@ -34,10 +41,10 @@ class SafeCache {
     this.map.set(key, value);
     if (this.dir) {
       try {
-        const safeKey = encodeURIComponent(String(key || '')).slice(0, 100);
-        const filePath = path.join(this.dir, safeKey);
-        await fs.promises.writeFile(filePath, Buffer.from(value));
-      } catch (e) {}
+        await fs.promises.writeFile(this._filePath(key), Buffer.from(value));
+      } catch (err) {
+        console.warn('[SafeCache] Write error:', err.message);
+      }
     }
   }
 
@@ -45,10 +52,11 @@ class SafeCache {
     this.map.delete(key);
     if (this.dir) {
       try {
-        const safeKey = encodeURIComponent(String(key || '')).slice(0, 100);
-        const filePath = path.join(this.dir, safeKey);
+        const filePath = this._filePath(key);
         if (fs.existsSync(filePath)) await fs.promises.unlink(filePath);
-      } catch (e) {}
+      } catch (err) {
+        if (err.code !== 'ENOENT') console.warn('[SafeCache] Remove error:', err.message);
+      }
     }
   }
 }

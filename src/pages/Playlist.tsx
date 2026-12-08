@@ -3,7 +3,8 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { getPlaylist } from '@/api/jiosaavn';
 import { SongCard, SkeletonCard } from '@/components/Cards';
-import { ArrowLeft, Play, Clock, Share2, Heart, Download, Check } from 'lucide-react';
+import { FALLBACK_ART } from '@/components/ArtworkImage';
+import { ArrowLeft, Play, Clock, Heart, Download } from 'lucide-react';
 import { usePlayerStore } from '@/store/playerStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useDownloadStore } from '@/store/downloadStore';
@@ -45,16 +46,21 @@ export function PlaylistPage() {
 
   if (!playlist) return null;
 
+  const coverUrl = playlist.image || playlist.coverArt || FALLBACK_ART;
+  const playlistTitle = decodeHtml(playlist.title || playlist.name) || 'Playlist';
+
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="h-full overflow-y-auto pb-24 no-scrollbar">
       {/* Header */}
       <div className="relative h-64 md:h-80 flex items-end p-6 bg-gradient-to-t from-surface-0 to-transparent">
         <div 
           className="absolute inset-0 z-[-1] opacity-20 bg-cover bg-center blur-2xl" 
-          style={{ backgroundImage: `url(${(playlist as any).image || playlist.coverArt || '/placeholder-art.svg'})` }} 
+          style={{ backgroundImage: `url("${coverUrl}")` }} 
         />
         
-        <button 
+        <button
+          type="button"
+          aria-label="Go back"
           onClick={() => navigate(-1)} 
           className="absolute top-6 left-6 btn-icon bg-black/20 hover:bg-black/40 text-white w-10 h-10 rounded-full"
         >
@@ -63,27 +69,29 @@ export function PlaylistPage() {
 
         <div className="flex flex-col md:flex-row gap-6 items-center md:items-end w-full pt-16 md:pt-0 text-center md:text-left">
           <img 
-            src={(playlist as any).image || playlist.coverArt || '/placeholder-art.svg'} 
-            alt={(playlist as any).title || playlist.name} 
+            src={coverUrl} 
+            alt={playlistTitle} 
             className="w-40 h-40 md:w-52 md:h-52 rounded-xl shadow-2xl object-cover" 
           />
           <div className="flex-1">
             <h4 className="text-xs font-bold text-white/70 uppercase tracking-widest mb-2">Playlist</h4>
             <h1 className="text-3xl md:text-5xl font-display font-bold text-white mb-3 line-clamp-2">
-              {decodeHtml((playlist as any).title || playlist.name)}
+              {playlistTitle}
             </h1>
             <div className="flex items-center gap-3 text-white/60 text-sm justify-center md:justify-start">
               <span className="text-white font-medium">JioSaavn</span>
               {playlist.songs && (
                 <>
                   <span>•</span>
-                  <span>{playlist.songs.length} songs</span>
+                  <span className="tabular-nums">{playlist.songs.length} {playlist.songs.length === 1 ? 'song' : 'songs'}</span>
                 </>
               )}
             </div>
             
             <div className="flex items-center gap-4 mt-6 justify-center md:justify-start">
-              <button 
+              <button
+                type="button"
+                aria-label={`Play ${playlistTitle}`}
                 onClick={handlePlayAll}
                 className="btn-primary w-14 h-14 rounded-full flex items-center justify-center pl-1.5 shadow-glow"
               >
@@ -92,19 +100,23 @@ export function PlaylistPage() {
               
               <div className="flex items-center gap-2 bg-white/5 border border-white/10 rounded-full p-1.5">
                 <button
+                  type="button"
+                  aria-label={isSaved ? 'Saved to library' : 'Save playlist to library'}
                   onClick={async () => {
                     setIsSaved(true);
                     await saveRemotePlaylistAction(playlist, playlist.songs || []);
                   }}
                   disabled={isSaved}
                   className={`w-10 h-10 flex items-center justify-center rounded-full hover:bg-white/10 transition-colors ${
-                    isSaved ? 'text-brand-500' : 'text-white/70 hover:text-white'
+                    isSaved ? 'text-brand-400' : 'text-white/70 hover:text-white'
                   }`}
-                  title="Save to Library"
+                  title={isSaved ? 'Saved to Library' : 'Save to Library'}
                 >
                   <Heart size={20} fill={isSaved ? 'currentColor' : 'none'} />
                 </button>
                 <button
+                  type="button"
+                  aria-label="Download all songs"
                   onClick={() => {
                     if (playlist.songs?.length) {
                       addToQueue(playlist.songs);
