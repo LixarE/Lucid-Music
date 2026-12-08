@@ -106,8 +106,8 @@ export function BottomNav() {
   return (
     <nav
       aria-label="Mobile navigation"
-      className="glass-nav lg:hidden fixed bottom-0 left-0 right-0 flex items-center justify-around px-2 z-30"
-      style={{ height: 'var(--nav-height)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+      className="glass-nav lg:hidden shrink-0 w-full flex items-center justify-around px-2 z-30"
+      style={{ minHeight: 'var(--nav-height)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
       {navItems.map(({ to, icon: Icon, label }) => (
         <NavLink
@@ -119,7 +119,7 @@ export function BottomNav() {
           {({ isActive }) => (
             <div
               className={clsx(
-                'flex flex-col items-center justify-center gap-1 py-2 mx-1 rounded-2xl transition-colors',
+                'flex flex-col items-center justify-center gap-0.5 py-1.5 mx-1 rounded-2xl transition-colors',
                 isActive ? 'text-brand-400' : 'text-white/55'
               )}
             >

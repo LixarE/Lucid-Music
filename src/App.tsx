@@ -91,7 +91,7 @@ function AppContent() {
       <main
         id="main-content"
         tabIndex={-1}
-        className="relative z-10 flex-1 min-h-0 overflow-hidden flex flex-col pb-[calc(var(--player-height)+var(--nav-height)+env(safe-area-inset-bottom,0px))] lg:pb-0 lg:row-start-1 lg:col-start-2 outline-none"
+        className="relative z-10 flex-1 min-h-0 overflow-hidden flex flex-col pt-[env(safe-area-inset-top,0px)] lg:pt-0 lg:row-start-1 lg:col-start-2 outline-none"
       >
         <div className="flex-1 min-h-0 overflow-hidden">
           <AnimatePresence mode="wait">
@@ -115,8 +115,8 @@ function AppContent() {
         </div>
       </main>
 
-      {/* Single Player mount: fixed above BottomNav on mobile, grid row 2 full-width on desktop */}
-      <div className="fixed left-0 right-0 bottom-[var(--nav-height)] z-40 lg:static lg:col-span-full lg:row-start-2 lg:z-10">
+      {/* Single Player mount: flex-stacked right above BottomNav on mobile, grid row 2 full-width on desktop */}
+      <div className="shrink-0 relative z-40 lg:col-span-full lg:row-start-2 lg:z-10">
         <Player />
       </div>
 
