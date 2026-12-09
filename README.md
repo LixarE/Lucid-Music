@@ -8,8 +8,8 @@
 
 Prebuilt installers are published on the **[Releases](https://github.com/LixarE/Lucid/releases)** page:
 
-- **Android**: Download **`Lucid 1.7.2.apk`** (or the latest `.apk` release) on your phone, open the file, and allow installation from unknown sources when prompted.
-- **Windows**: Download **`Lucid Setup 1.7.2.exe`** (or the latest `.exe` release) and run the installer to install Lucid on your PC.
+- **Android**: Download **`Lucid 1.7.1.apk`** (or the latest `.apk` release) on your phone, open the file, and allow installation from unknown sources when prompted.
+- **Windows**: Download **`Lucid Setup 1.7.1.exe`** (or the latest `.exe` release) and run the installer to install Lucid on your PC.
 
 ---
 
