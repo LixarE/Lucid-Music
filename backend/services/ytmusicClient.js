@@ -84,6 +84,7 @@ function transformAlbum(item) {
   if (!item) return null;
   const id = item.albumId || item.id || '';
   const image = normalizeImage(item.thumbnails || item.thumbnail);
+  const rawCount = Number(item.trackCount || item.songCount);
 
   return {
     id,
@@ -92,6 +93,7 @@ function transformAlbum(item) {
     artist: extractArtistsName(item),
     coverArt: image,
     year: item.year ? String(item.year) : '',
+    songCount: Number.isFinite(rawCount) && rawCount > 0 ? rawCount : undefined,
     type: 'album',
   };
 }
@@ -114,13 +116,16 @@ function transformPlaylist(item) {
   if (!item) return null;
   const id = item.playlistId || item.id || '';
   const image = normalizeImage(item.thumbnails || item.thumbnail);
+  const curator = extractArtistsName(item);
+  const rawCount = Number(item.trackCount || item.songCount);
 
   return {
     id,
     source: 'ytmusic',
     name: decodeHtml(item.name || item.title || ''),
+    subtitle: curator || undefined,
     coverArt: image,
-    songCount: item.trackCount || item.songCount || 0,
+    songCount: Number.isFinite(rawCount) && rawCount > 0 ? rawCount : undefined,
     type: 'playlist',
   };
 }

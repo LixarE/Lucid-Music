@@ -1,6 +1,5 @@
 import { useCallback, useEffect } from 'react';
 import { AnimatePresence } from 'framer-motion';
-import { Mic2 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { usePlayerStore } from '@/store/playerStore';
 import { useLibraryStore } from '@/store/libraryStore';
@@ -67,12 +66,7 @@ export function Player() {
   const handleCloseFullPlayer = useCallback(() => setShowFullPlayer(false), [setShowFullPlayer]);
 
   if (!currentSong) {
-    return (
-      <div className="glass-player flex items-center justify-center h-[var(--player-height)] text-white/50 text-sm">
-        <Mic2 size={16} className="mr-2" />
-        No song playing
-      </div>
-    );
+    return null;
   }
 
   const liked = likedIds.has(currentSong.id) || isLiked(currentSong.id);

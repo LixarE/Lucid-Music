@@ -162,7 +162,7 @@ export function SearchPage() {
               onChange={e => updateQuery(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="Songs, artists, albums, YouTube..."
-              className="input-glass pl-11 pr-10"
+              className="input-glass pl-11 pr-10 text-base sm:text-sm"
             />
             {query && (
               <button
@@ -276,7 +276,7 @@ export function SearchPage() {
                   {results.ytmusic.artists?.length > 0 && (
                     <div>
                       <h3 className="text-base font-semibold text-white/80 mb-3">Artists</h3>
-                      <div className="flex flex-wrap gap-2">
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
                         {results.ytmusic.artists.map((artist: Artist) => (
                           <ArtistCard key={`ytm-ar-${artist.id}`} artist={{ ...artist, _route: `/ytmusic/artist/${artist.id}` }} />
                         ))}
@@ -384,7 +384,7 @@ export function SearchPage() {
                   {results.youtube.channels?.length > 0 && (
                     <div>
                       <h3 className="text-base font-semibold text-white/80 mb-3">Channels</h3>
-                      <div className="flex flex-wrap gap-2">
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
                         {results.youtube.channels.map((channel: YouTubeChannelSummary) => (
                           <ArtistCard key={channel.id} artist={channel} />
                         ))}
@@ -434,7 +434,7 @@ export function SearchPage() {
               {(filter === 'all' || filter === 'artists') && (results.artists?.length ?? 0) > 0 && (
                 <section>
                   <h2 className="section-title">Artists</h2>
-                  <div className="flex flex-wrap gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
                     {results.artists?.map((artist: Artist) => (
                       <ArtistCard key={artist.id} artist={artist} />
                     ))}

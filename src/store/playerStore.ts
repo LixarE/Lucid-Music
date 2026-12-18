@@ -33,6 +33,7 @@ interface PlayerState {
   shuffledQueue: Song[];
 
   showLyrics: boolean;
+  showFullscreenLyrics: boolean;
   showQueue: boolean;
   showCredits: boolean;
   showInlineCredits: boolean;
@@ -60,6 +61,7 @@ interface PlayerState {
   playAtIndex: (index: number) => void;
   clearQueue: () => void;
   toggleLyrics: () => void;
+  setShowFullscreenLyrics: (v: boolean) => void;
   toggleQueue: () => void;
   toggleInlineCredits: () => void;
   closeInlineCredits: () => void;
@@ -96,6 +98,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   repeat: 'off',
   shuffledQueue: [],
   showLyrics: false,
+  showFullscreenLyrics: false,
   showQueue: false,
   showCredits: false,
   showInlineCredits: false,
@@ -309,7 +312,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       set({ queue: [], shuffledQueue: [], queueIndex: -1 });
     }
   },
-  toggleLyrics: () => set(s => ({ showLyrics: !s.showLyrics })),
+  toggleLyrics: () =>
+    set(s => ({
+      showLyrics: !s.showLyrics,
+      showFullscreenLyrics: s.showLyrics ? false : s.showFullscreenLyrics,
+    })),
+  setShowFullscreenLyrics: v => set({ showFullscreenLyrics: v }),
   toggleQueue: () => set(s => ({ showQueue: !s.showQueue, showInlineCredits: false })),
   toggleInlineCredits: () => set(s => ({ showInlineCredits: !s.showInlineCredits, showQueue: false })),
   closeInlineCredits: () => set({ showInlineCredits: false }),
@@ -336,7 +344,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       songForCredits: cleanSong(song),
     }),
   closeCredits: () => set({ showCredits: false, songForCredits: null }),
-  setShowFullPlayer: v => set({ showFullPlayer: v }),
+  setShowFullPlayer: v =>
+    set(s => ({
+      showFullPlayer: v,
+      showFullscreenLyrics: v ? s.showFullscreenLyrics : false,
+    })),
   setIsLoading: v => set({ isLoading: v }),
   setIsBuffering: v => set({ isBuffering: v }),
   setSongToAdd: v => set({ songToAdd: v }),

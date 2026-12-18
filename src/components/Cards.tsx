@@ -337,7 +337,17 @@ export function PlaylistCard({ playlist, onClick }: PlaylistCardProps) {
       : `/playlist/${idStr}`);
 
   const playlistTitle = decodeHtml(playlist.title || playlist.name || 'Playlist');
-  const count = playlist.songCount ?? ('songs' in playlist ? playlist.songs?.length : undefined) ?? 0;
+  const songsLength = 'songs' in playlist && Array.isArray(playlist.songs) ? playlist.songs.length : undefined;
+  const rawCount = playlist.songCount ?? songsLength;
+  const parsedCount = rawCount !== undefined ? Number(rawCount) || 0 : undefined;
+  const isLocal = 'created_at' in playlist;
+  const showTrackCount = parsedCount !== undefined && (parsedCount > 0 || isLocal);
+  const subtitleText =
+    ('subtitle' in playlist && playlist.subtitle ? decodeHtml(playlist.subtitle) : '') ||
+    ('artist' in playlist && typeof playlist.artist === 'string' && playlist.artist
+      ? decodeHtml(playlist.artist)
+      : '') ||
+    (source === 'ytmusic' ? 'YT Music Playlist' : source === 'youtube' ? 'YouTube Playlist' : 'Playlist');
 
   return (
     <button
@@ -353,8 +363,8 @@ export function PlaylistCard({ playlist, onClick }: PlaylistCardProps) {
         />
       </div>
       <div className="text-sm font-semibold text-white truncate">{playlistTitle}</div>
-      <div className="text-xs text-white/55 tabular-nums">
-        {count} {count === 1 ? 'song' : 'songs'}
+      <div className="text-xs text-white/55 truncate tabular-nums">
+        {showTrackCount ? `${parsedCount} ${parsedCount === 1 ? 'song' : 'songs'}` : subtitleText}
       </div>
     </button>
   );

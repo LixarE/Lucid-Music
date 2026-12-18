@@ -76,12 +76,24 @@ export function sanitizeSong(song: Song | RawSongInput): Song {
   };
 }
 
+function parseNormalizedCount(rawCount: unknown, songsLength?: number): number | undefined {
+  if (rawCount !== undefined && rawCount !== null && rawCount !== '') {
+    const parsed = Number(rawCount);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  if (typeof songsLength === 'number' && songsLength >= 0) {
+    return songsLength;
+  }
+  return undefined;
+}
+
 export function sanitizeAlbum(album: Album | RawAlbumInput): Album {
   if (!album) {
     return { id: '', name: '', artist: '', coverArt: '' };
   }
   const raw = album as RawAlbumInput;
   const cover = raw.coverArt || extractImageString(raw.image) || extractImageString(raw.thumbnail);
+  const songs = raw.songs ? raw.songs.map(sanitizeSong) : undefined;
   return {
     ...(album as Album),
     id: String(raw.id ?? ''),
@@ -91,7 +103,8 @@ export function sanitizeAlbum(album: Album | RawAlbumInput): Album {
     coverArt: cover,
     image: cover || undefined,
     year: raw.year !== undefined ? String(raw.year) : undefined,
-    songs: raw.songs ? raw.songs.map(sanitizeSong) : undefined,
+    songCount: parseNormalizedCount(raw.songCount, songs?.length),
+    songs,
   };
 }
 
@@ -101,15 +114,18 @@ export function sanitizePlaylist(playlist: Playlist | RawPlaylistInput): Playlis
   }
   const raw = playlist as RawPlaylistInput;
   const cover = raw.coverArt || extractImageString(raw.image) || extractImageString(raw.thumbnail);
+  const songs = raw.songs ? raw.songs.map(sanitizeSong) : undefined;
   return {
     ...(playlist as Playlist),
     id: String(raw.id ?? ''),
     name: decodeHtml(raw.name || raw.title || ''),
     title: raw.title ? decodeHtml(raw.title) : undefined,
+    subtitle: raw.subtitle ? decodeHtml(raw.subtitle) : undefined,
     description: raw.description ? decodeHtml(raw.description) : undefined,
     coverArt: cover,
     image: cover || undefined,
-    songs: raw.songs ? raw.songs.map(sanitizeSong) : undefined,
+    songCount: parseNormalizedCount(raw.songCount, songs?.length),
+    songs,
   };
 }
 

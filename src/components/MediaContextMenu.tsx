@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useId, useRef } from 'react';
+import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { MoreHorizontal, Play, Plus, Heart, Download, Check, ListMusic, Trash2, Info } from 'lucide-react';
@@ -19,6 +20,18 @@ interface MediaContextMenuProps {
 const ITEM_CLASS =
   'flex items-center gap-3 px-3 py-2 text-sm text-white/80 rounded-lg cursor-pointer outline-none transition-colors data-[highlighted]:bg-white/10 data-[highlighted]:text-white';
 
+interface ActiveMenuStore {
+  activeMenuId: string | null;
+  openMenu: (id: string) => void;
+  closeMenu: (id: string) => void;
+}
+
+const useActiveMenuStore = create<ActiveMenuStore>(set => ({
+  activeMenuId: null,
+  openMenu: (id) => set({ activeMenuId: id }),
+  closeMenu: (id) => set(state => (state.activeMenuId === id ? { activeMenuId: null } : state)),
+}));
+
 export function MediaContextMenu({ song, onAddToPlaylist, onRemoveFromPlaylist }: MediaContextMenuProps) {
   const { addNextToQueue, addToQueue, setSongToAdd, openCredits } = usePlayerStore(
     useShallow(s => ({
@@ -37,7 +50,12 @@ export function MediaContextMenu({ song, onAddToPlaylist, onRemoveFromPlaylist }
   );
 
   const liked = isLiked(song.id);
-  const [open, setOpen] = useState(false);
+  const menuId = useId();
+  const open = useActiveMenuStore(s => s.activeMenuId === menuId);
+  const openMenu = useActiveMenuStore(s => s.openMenu);
+  const closeMenu = useActiveMenuStore(s => s.closeMenu);
+  const ignoreTouchPointerOpenRef = useRef(false);
+  const openedViaMousePointerDownRef = useRef(false);
 
   const handleDownload = () => {
     if (isDownloaded || isDownloading) return;
@@ -47,13 +65,51 @@ export function MediaContextMenu({ song, onAddToPlaylist, onRemoveFromPlaylist }
 
   return (
     <div className="relative flex items-center justify-center">
-      <DropdownMenu.Root open={open} onOpenChange={setOpen}>
+      <DropdownMenu.Root
+        modal={false}
+        open={open}
+        onOpenChange={(nextOpen) => {
+          if (nextOpen && ignoreTouchPointerOpenRef.current) {
+            ignoreTouchPointerOpenRef.current = false;
+            return;
+          }
+          if (nextOpen) {
+            openMenu(menuId);
+          } else {
+            closeMenu(menuId);
+          }
+        }}
+      >
         <DropdownMenu.Trigger asChild>
           <button
             type="button"
             aria-label="More options"
+            onPointerDown={(e) => {
+              if (e.pointerType !== 'mouse') {
+                e.preventDefault();
+                openedViaMousePointerDownRef.current = false;
+                ignoreTouchPointerOpenRef.current = true;
+              } else {
+                ignoreTouchPointerOpenRef.current = false;
+                openedViaMousePointerDownRef.current = true;
+              }
+            }}
+            onPointerCancel={() => {
+              ignoreTouchPointerOpenRef.current = false;
+              openedViaMousePointerDownRef.current = false;
+            }}
             onClick={(e) => {
               e.stopPropagation();
+              ignoreTouchPointerOpenRef.current = false;
+              if (openedViaMousePointerDownRef.current) {
+                openedViaMousePointerDownRef.current = false;
+                return;
+              }
+              if (open) {
+                closeMenu(menuId);
+              } else {
+                openMenu(menuId);
+              }
             }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {

@@ -394,7 +394,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
             <div className="text-3xl font-black text-white tracking-tighter">Lu</div>
           </div>
           <h3 className="text-2xl font-bold text-white mb-1">Lucid Music</h3>
-          <p className="text-brand-400 font-medium mb-6">Version 1.7.2</p>
+          <p className="text-brand-400 font-medium mb-6">Version 1.7.3</p>
           <div className="text-white/55 text-sm max-w-xs space-y-3">
             <p>
               A beautiful, modern, and open-source music streaming application built for educational purposes.

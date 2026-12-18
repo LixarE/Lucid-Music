@@ -49,6 +49,12 @@ export function useMobileBackButton() {
         return;
       }
 
+      // 2b. Close fullscreen lyrics in mobile player if open
+      if (state.showFullscreenLyrics) {
+        state.setShowFullscreenLyrics(false);
+        return;
+      }
+
       // 3. Close mobile full-screen player if open
       if (state.showFullPlayer) {
         state.setShowFullPlayer(false);
@@ -102,9 +108,10 @@ export function useMobileBackButton() {
 
     const handlePopState = () => {
       const state = usePlayerStore.getState();
-      if (state.showFullPlayer || state.showCredits || state.showInlineCredits || state.songToAdd) {
+      if (state.showFullPlayer || state.showCredits || state.showInlineCredits || state.showFullscreenLyrics || state.songToAdd) {
         if (state.showCredits) state.closeCredits();
         else if (state.showInlineCredits) state.closeInlineCredits();
+        else if (state.showFullscreenLyrics) state.setShowFullscreenLyrics(false);
         else if (state.songToAdd) state.setSongToAdd(null);
         else if (state.showFullPlayer) state.setShowFullPlayer(false);
       }

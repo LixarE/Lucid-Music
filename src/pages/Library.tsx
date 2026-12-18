@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Plus, Heart, Disc, Users, ListMusic, X, Check, Pin, Download } from 'lucide-react';
@@ -16,6 +16,20 @@ const TABS = [
   { id: 'albums', label: 'Albums', icon: Disc },
   { id: 'artists', label: 'Artists', icon: Users },
 ];
+
+type ArtistSortOption = 'recent' | 'az' | 'source';
+
+const ARTIST_SORT_OPTIONS: ReadonlyArray<{ id: ArtistSortOption; label: string }> = [
+  { id: 'recent', label: 'Recently Followed' },
+  { id: 'az', label: 'Name A–Z' },
+  { id: 'source', label: 'Source' },
+];
+
+function getArtistSourceRank(artist: { source?: string; type?: string }): number {
+  if (artist.type === 'channel' || artist.source === 'youtube') return 2;
+  if (artist.source === 'ytmusic') return 1;
+  return 0;
+}
 
 function CreatePlaylistModal({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
   const [name, setName] = useState('');
@@ -99,10 +113,26 @@ function CreatePlaylistModal({ onClose, onCreated }: { onClose: () => void; onCr
 export function LibraryPage() {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('playlists');
+  const [artistSort, setArtistSort] = useState<ArtistSortOption>('recent');
   const [showCreate, setShowCreate] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const { likedSongs, playlists, followedArtists, savedAlbums, isLoaded, loadLibrary, removePlaylist } = useLibraryStore();
+
+  const sortedArtists = useMemo(() => {
+    const list = [...followedArtists];
+    if (artistSort === 'az') {
+      return list.sort((a, b) => (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' }));
+    }
+    if (artistSort === 'source') {
+      return list.sort((a, b) => {
+        const rankDiff = getArtistSourceRank(a) - getArtistSourceRank(b);
+        if (rankDiff !== 0) return rankDiff;
+        return (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' });
+      });
+    }
+    return list.sort((a, b) => (b.addedAt ?? 0) - (a.addedAt ?? 0));
+  }, [followedArtists, artistSort]);
 
   useEffect(() => {
     if (!isLoaded) {
@@ -233,8 +263,33 @@ export function LibraryPage() {
                 <p>No followed artists</p>
               </div>
             ) : (
-              <div className="flex flex-wrap gap-4">
-                {followedArtists.map(artist => <ArtistCard key={artist.id} artist={artist} />)}
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                  <span className="text-xs text-white/55 tabular-nums">
+                    {sortedArtists.length} {sortedArtists.length === 1 ? 'artist' : 'artists'}
+                  </span>
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar" role="group" aria-label="Sort artists">
+                    {ARTIST_SORT_OPTIONS.map(option => (
+                      <button
+                        key={option.id}
+                        type="button"
+                        aria-pressed={artistSort === option.id}
+                        onClick={() => setArtistSort(option.id)}
+                        className={clsx(
+                          'px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400',
+                          artistSort === option.id
+                            ? 'bg-brand-500 text-white shadow-glow-sm'
+                            : 'glass text-white/60 hover:text-white'
+                        )}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                  {sortedArtists.map(artist => <ArtistCard key={artist.id} artist={artist} />)}
+                </div>
               </div>
             )}
           </motion.div>

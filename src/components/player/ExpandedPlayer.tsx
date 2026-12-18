@@ -163,7 +163,11 @@ export function ExpandedPlayer({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (useTimerStore.getState().showTimerModal || usePlayerStore.getState().songToAdd) {
+      if (
+        useTimerStore.getState().showTimerModal ||
+        usePlayerStore.getState().songToAdd ||
+        usePlayerStore.getState().showFullscreenLyrics
+      ) {
         return;
       }
       onClose();

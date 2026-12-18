@@ -68,7 +68,7 @@ function AppContent() {
   }, [loadLibrary]);
 
   return (
-    <div className="relative h-dvh min-h-[100dvh] bg-surface-0 overflow-hidden flex flex-col lg:grid lg:grid-cols-[var(--sidebar-width)_minmax(0,1fr)] lg:grid-rows-[1fr_var(--player-height)]">
+    <div className="relative h-dvh min-h-[100dvh] bg-surface-0 overflow-hidden flex flex-col lg:grid lg:grid-cols-[var(--sidebar-width)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)_auto]">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[400] focus:px-4 focus:py-2 focus:rounded-xl focus:bg-brand-500 focus:text-white focus:font-semibold focus:text-sm focus:shadow-glow"

@@ -5,6 +5,42 @@ const { decryptUrl, saavnApi, parseImage } = require('../services/jiosaavnClient
 
 const router = express.Router();
 
+const PLAYLIST_COUNT_CACHE_TTL_MS = 30 * 60 * 1000;
+const playlistCountCache = new Map();
+
+async function getCachedPlaylistCount(id) {
+  if (!id || !isValidId(String(id))) return undefined;
+  const cached = playlistCountCache.get(id);
+  if (cached && Date.now() - cached.ts < PLAYLIST_COUNT_CACHE_TTL_MS) {
+    return cached.count;
+  }
+  try {
+    const det = await saavnApi('playlist.getDetails', `&listid=${encodeURIComponent(id)}`);
+    const count = Array.isArray(det?.list) ? det.list.length : Array.isArray(det?.songs) ? det.songs.length : 0;
+    if (count > 0) {
+      if (playlistCountCache.size >= 200) {
+        const firstKey = playlistCountCache.keys().next().value;
+        playlistCountCache.delete(firstKey);
+      }
+      playlistCountCache.set(id, { count, ts: Date.now() });
+      return count;
+    }
+  } catch {
+    // ignore background count enrichment error
+  }
+  return undefined;
+}
+
+async function enrichPlaylistCounts(items) {
+  return Promise.all(
+    items.map(async (item, idx) => {
+      if (item.songCount || idx >= 12) return item;
+      const count = await getCachedPlaylistCount(item.id);
+      return count ? { ...item, songCount: count } : item;
+    })
+  );
+}
+
 function toArray(obj) {
   if (!obj) return [];
   if (Array.isArray(obj)) return obj;
@@ -33,13 +69,38 @@ function transformSong(s) {
   };
 }
 
+function parseSongCount(obj, songsLength = 0) {
+  const candidates = [
+    obj?.songCount,
+    obj?.song_count,
+    obj?.more_info?.song_count,
+    obj?.count,
+    obj?.list_count,
+    obj?.numsongs,
+    songsLength,
+  ];
+  for (const val of candidates) {
+    const parsed = parseInt(val, 10);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  const subtitle = typeof obj?.subtitle === 'string' ? decodeHtml(obj.subtitle) : '';
+  const match = subtitle.match(/\b(\d+)\s+songs?\b/i);
+  if (match) {
+    const parsed = parseInt(match[1], 10);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return 0;
+}
+
 function transformPlaylist(p) {
+  const songCount = parseSongCount(p, Array.isArray(p.songs) ? p.songs.length : 0);
   return {
     id: p.id || p.listid,
+    source: 'jiosaavn',
     title: decodeHtml(p.title || p.listname || ''),
     subtitle: decodeHtml(p.subtitle || p.extra || ''),
     image: parseImage(p.image),
-    songCount: p.more_info?.song_count || p.songCount || p.songs?.length || 0,
+    songCount: songCount > 0 ? songCount : undefined,
     type: 'playlist',
   };
 }
@@ -47,13 +108,16 @@ function transformPlaylist(p) {
 function transformAlbum(a) {
   const primaryArtists = a.more_info?.artistMap?.primary_artists?.map((x) => x.name).filter(Boolean).join(', ');
   const artistName = decodeHtml(primaryArtists || a.subtitle || a.primary_artists || a.more_info?.music || '');
+  const songCount = parseSongCount(a, Array.isArray(a.songs) ? a.songs.length : 0);
   return {
     id: a.id || a.albumid,
+    source: 'jiosaavn',
     title: decodeHtml(a.title || ''),
     artist: artistName,
     subtitle: artistName,
     image: parseImage(a.image),
     year: a.year || a.more_info?.year || '',
+    songCount: songCount > 0 ? songCount : undefined,
     type: 'album',
   };
 }
@@ -113,11 +177,15 @@ router.get('/song/:id', async (req, res) => {
 router.get('/home', async (req, res) => {
   try {
     const data = await saavnApi('webapi.getLaunchData');
+    const [playlists, charts] = await Promise.all([
+      enrichPlaylistCounts((data.top_playlists || []).map(transformPlaylist)),
+      enrichPlaylistCounts((data.charts || []).map(transformPlaylist)),
+    ]);
     res.json({
       trending: (data.new_trending || []).filter((i) => i.type === 'song').map(transformSong),
-      playlists: (data.top_playlists || []).map(transformPlaylist),
+      playlists,
       albums: (data.new_albums || []).map(transformAlbum),
-      charts: (data.charts || []).map(transformPlaylist),
+      charts,
     });
   } catch (err) {
     console.error('JioSaavn home error:', err.message);
@@ -161,6 +229,7 @@ router.get('/album/:id', async (req, res) => {
       subtitle: artist,
       image: parseImage(data.image),
       year: data.year || '',
+      songCount: songs.length,
       songs,
     });
   } catch (err) {
@@ -173,11 +242,13 @@ router.get('/playlist/:id', async (req, res) => {
   try {
     if (!isValidId(req.params.id)) return res.status(400).json({ error: 'Invalid playlist id' });
     const data = await saavnApi('playlist.getDetails', `&listid=${encodeURIComponent(req.params.id)}`);
+    const songs = (data.list || data.songs || []).map(transformSong);
     res.json({
       id: data.id || data.listid,
       title: decodeHtml(data.listname || data.title || ''),
       image: parseImage(data.image),
-      songs: (data.list || data.songs || []).map(transformSong),
+      songCount: songs.length,
+      songs,
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
