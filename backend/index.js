@@ -58,7 +58,7 @@ process.on('unhandledRejection', (reason) => {
 });
 
 const app = express();
-const PORT = process.env.PORT || 3001;
+const PORT = process.env.PORT || 3004;
 const ALLOWED_AUDIO_EXTS = new Set(['.m4a', '.mp3', '.mp4', '.aac', '.webm', '.ogg', '.wav']);
 
 // Security headers & Origin enforcement
@@ -127,6 +127,7 @@ app.use('/api/downloads', require('./routes/downloads'));
 app.use('/api/spotify', require('./routes/spotify'));
 app.use('/api/settings', require('./routes/settings'));
 app.use('/api/credits', require('./routes/credits'));
+app.use('/api/discover', require('./routes/discover'));
 
 // Serve downloaded files dynamically (path-traversal & extension restricted)
 app.get('/files/:filename', (req, res) => {
@@ -144,7 +145,12 @@ app.get('/files/:filename', (req, res) => {
 
 // Health check
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+  res.json({
+    status: 'ok',
+    version: '1.7.3',
+    capabilities: ['discover', 'jiosaavn-lang'],
+    timestamp: new Date().toISOString(),
+  });
 });
 
 // Start server bound strictly to loopback (localhost)
@@ -156,11 +162,30 @@ const server = app.listen(PORT, '127.0.0.1', () => {
   console.log('   Lyrics API:    /api/lyrics');
   console.log('   Library API:   /api/library');
   console.log('   Downloads API: /api/downloads');
+  console.log('   Discover API:  /api/discover');
 });
 
-server.on('error', (err) => {
+server.on('error', async (err) => {
   if (err.code === 'EADDRINUSE') {
-    console.warn(`[Backend] Port ${PORT} already in use; reusing existing instance.`);
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 1500);
+      const probe = await fetch(`http://127.0.0.1:${PORT}/api/health`, { signal: controller.signal });
+      clearTimeout(timer);
+      const info = probe.ok ? await probe.json().catch(() => null) : null;
+      const caps = Array.isArray(info?.capabilities) ? info.capabilities : [];
+      if (caps.includes('discover')) {
+        console.warn(`[Backend] Port ${PORT} already in use by compatible backend; reusing existing instance.`);
+        process.exit(0);
+      }
+      console.error(
+        `[Backend] Port ${PORT} is occupied by an older or incompatible process missing /api/discover. Close any running Lucid window/process and restart.`
+      );
+      process.exit(1);
+    } catch {
+      console.error(`[Backend] Port ${PORT} is already in use and health probe failed. Close the process on port ${PORT} and restart.`);
+      process.exit(1);
+    }
   } else {
     console.error('[Backend] Server listen error:', err);
   }

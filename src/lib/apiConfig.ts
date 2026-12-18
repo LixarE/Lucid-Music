@@ -3,7 +3,7 @@ import axios from 'axios';
 export const API_ORIGIN = (
   import.meta.env.VITE_API_ORIGIN ||
   import.meta.env.VITE_API_URL?.replace(/\/api\/?$/, '') ||
-  'http://localhost:3001'
+  'http://localhost:3004'
 ).replace(/\/+$/, '');
 
 export const API_BASE_URL = `${API_ORIGIN}/api`;
@@ -38,8 +38,8 @@ export function isLocalBackendFileUrl(url: string): boolean {
   if (!url) return false;
   return (
     url.startsWith(`${API_ORIGIN}/files/`) ||
-    url.startsWith('http://localhost:3001/files/') ||
-    url.startsWith('http://127.0.0.1:3001/files/') ||
+    url.startsWith('http://localhost:3004/files/') ||
+    url.startsWith('http://127.0.0.1:3004/files/') ||
     url.startsWith('/files/')
   );
 }

@@ -22,6 +22,7 @@ import { Tracker } from '@/pages/Tracker';
 import { YTMusicAlbumPage } from '@/pages/YTMusicAlbum';
 import { YTMusicArtistPage } from '@/pages/YTMusicArtist';
 import { YTMusicPlaylistPage } from '@/pages/YTMusicPlaylist';
+import { DiscoverChartPage } from '@/pages/DiscoverChart';
 import { AddToPlaylistModal } from '@/components/AddToPlaylistModal';
 import { SongCreditsModal } from '@/components/SongCreditsModal';
 import { DownloadQueueModal } from '@/components/DownloadQueueModal';
@@ -110,6 +111,7 @@ function AppContent() {
               <Route path="/ytmusic/album/:id" element={<YTMusicAlbumPage />} />
               <Route path="/ytmusic/artist/:id" element={<YTMusicArtistPage />} />
               <Route path="/ytmusic/playlist/:id" element={<YTMusicPlaylistPage />} />
+              <Route path="/discover/:id" element={<DiscoverChartPage />} />
             </Routes>
           </AnimatePresence>
         </div>

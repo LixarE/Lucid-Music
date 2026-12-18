@@ -8,9 +8,9 @@ const PROD_CSP = [
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com data:",
-  "img-src 'self' https: http://localhost:3001 http://127.0.0.1:3001 data: blob: file:",
-  "media-src 'self' https: http://localhost:3001 http://127.0.0.1:3001 blob: file: data:",
-  "connect-src 'self' http://localhost:3001 http://127.0.0.1:3001 https: wss:",
+  "img-src 'self' https: http://localhost:3004 http://127.0.0.1:3004 data: blob: file:",
+  "media-src 'self' https: http://localhost:3004 http://127.0.0.1:3004 blob: file: data:",
+  "connect-src 'self' http://localhost:3004 http://127.0.0.1:3004 https: wss:",
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'self'",
@@ -52,11 +52,11 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:3001',
+        target: 'http://127.0.0.1:3004',
         changeOrigin: true,
       },
       '/files': {
-        target: 'http://127.0.0.1:3001',
+        target: 'http://127.0.0.1:3004',
         changeOrigin: true,
       },
     },

@@ -330,7 +330,11 @@ export function PlaylistCard({ playlist, onClick }: PlaylistCardProps) {
 
   const targetRoute =
     routeOverride ||
-    (source === 'ytmusic'
+    (idStr.startsWith('disc_') ||
+    ('chartType' in playlist && playlist.chartType === 'dynamic') ||
+    source === 'discover'
+      ? `/discover/${idStr}`
+      : source === 'ytmusic'
       ? `/ytmusic/playlist/${idStr}`
       : source === 'youtube'
       ? `/youtube/playlist/${idStr}`
@@ -361,6 +365,11 @@ export function PlaylistCard({ playlist, onClick }: PlaylistCardProps) {
           alt={playlistTitle}
           className="w-full aspect-square object-cover rounded-xl shadow-card"
         />
+        {('chartType' in playlist && playlist.chartType === 'dynamic') && (
+          <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-brand-500/90 text-white text-[10px] font-bold tracking-wide shadow">
+            For You
+          </span>
+        )}
       </div>
       <div className="text-sm font-semibold text-white truncate">{playlistTitle}</div>
       <div className="text-xs text-white/55 truncate tabular-nums">

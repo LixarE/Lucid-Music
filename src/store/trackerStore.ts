@@ -18,6 +18,8 @@ interface FirestorePlayEventDoc {
   timestamp?: number | string | FirestoreTimestampLike;
   listenDuration?: number;
   duration?: number;
+  trackDuration?: number;
+  language?: string;
   source?: string;
   sessionId?: string;
 }
@@ -120,6 +122,8 @@ export const useTrackerStore = create<TrackerState>((set, get) => ({
           albumArt: data.albumArt,
           timestamp: ts,
           listenDuration: Number(data.listenDuration ?? data.duration ?? 0),
+          trackDuration: Number(data.trackDuration) || undefined,
+          language: data.language || undefined,
           source: data.source,
           sessionId: data.sessionId,
         };

@@ -49,6 +49,7 @@ export interface Album {
   songs?: Song[];
   source?: MediaSource | string;
   type?: string;
+  chartType?: 'dynamic' | 'editorial';
   _route?: string;
 }
 
@@ -85,6 +86,7 @@ export interface Playlist {
   songs?: Song[];
   source?: MediaSource | string;
   type?: string;
+  chartType?: 'dynamic' | 'editorial';
   _route?: string;
 }
 
@@ -192,6 +194,7 @@ export interface RawPlaylistInput {
   songs?: RawSongInput[];
   source?: MediaSource | string;
   type?: string;
+  chartType?: 'dynamic' | 'editorial';
   _route?: string;
 }
 
@@ -237,4 +240,39 @@ export interface YTMusicSearchResult {
   albums: Album[];
   artists: Artist[];
   playlists: Playlist[];
+}
+
+export interface TasteArtistSeed {
+  id: string;
+  name: string;
+  source: MediaSource | string;
+  score?: number;
+  image?: string;
+  language?: string;
+}
+
+export interface TasteTrackSeed {
+  id: string;
+  title: string;
+  artist: string;
+  source: MediaSource | string;
+  language?: string;
+}
+
+export interface TasteProfile {
+  topArtists: Array<TasteArtistSeed & { score: number }>;
+  topLanguages: string[];
+  seedTracks: TasteTrackSeed[];
+  starterArtists: TasteArtistSeed[];
+  excludeIds: string[];
+  totalPlays: number;
+  profileHash: string;
+}
+
+export interface DiscoverHomeResponse {
+  madeForYouCharts: Playlist[];
+  trendingCharts: Playlist[];
+  isColdStart: boolean;
+  languages: string[];
+  generatedAt: string;
 }
