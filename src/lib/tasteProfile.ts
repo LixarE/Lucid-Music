@@ -8,13 +8,50 @@ import type {
   TasteArtistSeed,
   TasteProfile,
   TasteTrackSeed,
+  TimeOfDayBucket,
 } from '@/types/media';
 
 const FAST_SKIPS_STORAGE_KEY = 'lucid_fast_skips_v1';
 const STARTER_ARTISTS_STORAGE_KEY = 'lucid_starter_artists_v1';
 const MAX_FAST_SKIP_ENTRIES = 300;
+const MAX_HEARD_ENTRIES = 500;
 const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
+const FOUR_HOURS_MS = 4 * 60 * 60 * 1000;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+export function getTimeOfDayBucket(date: Date = new Date()): TimeOfDayBucket {
+  const hour = date.getHours();
+  if (hour >= 5 && hour < 12) return 'morning';
+  if (hour >= 12 && hour < 17) return 'afternoon';
+  if (hour >= 17 && hour < 21) return 'evening';
+  return 'night';
+}
+
+export function getRotationSlot(nowMs: number = Date.now()): number {
+  return Math.floor(nowMs / FOUR_HOURS_MS);
+}
+
+export function getLocalDateKey(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function normalizeHeardKey(title?: string, artist?: string): string {
+  const cleanTitle = decodeHtml(title || '')
+    .toLowerCase()
+    .replace(/\([^)]*(?:feat|ft|official|lyric|video|audio|from)[^)]*\)/gi, ' ')
+    .replace(/[^a-z0-9\u00C0-\u024F\u0600-\u06FF\u0900-\u097F]+/g, ' ')
+    .trim();
+  const primaryArtist = splitArtists(artist)[0] || '';
+  const cleanArtist = primaryArtist
+    .toLowerCase()
+    .replace(/[^a-z0-9\u00C0-\u024F\u0600-\u06FF\u0900-\u097F]+/g, ' ')
+    .trim();
+  if (!cleanTitle) return '';
+  return `${cleanTitle}::${cleanArtist}`;
+}
 
 const KNOWN_LANGUAGES = new Set([
   'hindi',
@@ -53,6 +90,7 @@ export interface ComputeTasteProfileInput {
   recentSongs?: Song[];
   searchHistory?: string[];
   starterArtists?: TasteArtistSeed[];
+  nowMs?: number;
 }
 
 export const STARTER_ARTIST_SUGGESTIONS: TasteArtistSeed[] = [
@@ -272,7 +310,11 @@ export function computeTasteProfile(input: ComputeTasteProfileInput): TasteProfi
     searchHistory = [],
   } = input;
 
-  const now = Date.now();
+  const now = typeof input.nowMs === 'number' && Number.isFinite(input.nowMs) ? input.nowMs : Date.now();
+  const nowDate = new Date(now);
+  const timeOfDay = getTimeOfDayBucket(nowDate);
+  const rotationSlot = getRotationSlot(now);
+  const dailyDateKey = getLocalDateKey(nowDate);
   const fastSkips = readFastSkipMap();
   const starterArtists = input.starterArtists ?? getStarterArtists();
 
@@ -461,7 +503,20 @@ export function computeTasteProfile(input: ComputeTasteProfileInput): TasteProfi
     }
   }
 
-  // 2. Score each PlayEvent
+  // 2. Score each PlayEvent (with time-of-day affinity boost)
+  let timeOfDayPlays = 0;
+  const heardRecencyById = new Map<string, number>();
+  const heardRecencyByKey = new Map<string, number>();
+  const markHeard = (id?: string, title?: string, artist?: string, ts = now) => {
+    if (id && ts >= (heardRecencyById.get(id) || 0)) {
+      heardRecencyById.set(id, ts);
+    }
+    const key = normalizeHeardKey(title, artist);
+    if (key && ts >= (heardRecencyByKey.get(key) || 0)) {
+      heardRecencyByKey.set(key, ts);
+    }
+  };
+
   for (const event of events) {
     if (!event?.songId) continue;
     const meta = songMetaById.get(event.songId);
@@ -474,11 +529,24 @@ export function computeTasteProfile(input: ComputeTasteProfileInput): TasteProfi
     const completionMultiplier =
       ratio >= 0.75 ? 1.6 : ratio >= 0.4 ? 1.0 : ratio < 0.2 ? -0.8 : 0.4;
 
+    if (listenDuration >= 5) {
+      markHeard(event.songId, event.title || meta?.title, event.artist || meta?.artist, event.timestamp);
+    }
+
+    const isSameTimeOfDay =
+      Number.isFinite(event.timestamp) &&
+      event.timestamp > 0 &&
+      getTimeOfDayBucket(new Date(event.timestamp)) === timeOfDay;
+    if (isSameTimeOfDay && listenDuration >= 5) {
+      timeOfDayPlays += 1;
+    }
+    const todMultiplier = isSameTimeOfDay ? 1.65 : 1.0;
+
     const repeatedShortSkip =
       (fastSkips[event.songId]?.count || 0) >= 2 ||
       (eventShortSkipCounts.get(event.songId) || 0) >= 2;
 
-    let eventScore = recencyWeight * completionMultiplier;
+    let eventScore = recencyWeight * completionMultiplier * todMultiplier;
     if (repeatedShortSkip && eventScore > 0) {
       eventScore *= 0.25;
     } else if (repeatedShortSkip) {
@@ -518,6 +586,7 @@ export function computeTasteProfile(input: ComputeTasteProfileInput): TasteProfi
   // Mild fallback signal from recentSongs (covers tracks played before trackerDB or synced recently)
   for (const song of recentSongs) {
     if (!song?.id) continue;
+    markHeard(song.id, song.title, song.artist, song.playedAt || now);
     const lang = normalizeLanguage(song.language);
     const source = inferSource(song.source, song.id);
     const artists = splitArtists(song.artist);
@@ -649,18 +718,73 @@ export function computeTasteProfile(input: ComputeTasteProfileInput): TasteProfi
 
   const excludeIds = Array.from(excludeSet).sort();
 
-  // 5. Build topArtists (top 8 sorted descending)
-  const topArtists: Array<TasteArtistSeed & { score: number }> = Array.from(artistScores.values())
+  // 5. Build ranked artists -> topArtists (top 8), midArtists (occasionally listened), and releaseArtists (liked/followed/top)
+  const rankedArtists: Array<TasteArtistSeed & { score: number }> = Array.from(artistScores.values())
     .filter(a => a.name && a.score > 0)
     .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
-    .slice(0, 8)
     .map(a => ({
       id: a.id || a.name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
       name: a.name,
       source: a.source,
       score: Math.round(a.score * 100) / 100,
       ...(a.image ? { image: a.image } : {}),
+      ...(a.language ? { language: a.language } : {}),
     }));
+
+  const topArtists = rankedArtists.slice(0, 8);
+  const midArtists: TasteArtistSeed[] = rankedArtists
+    .slice(5, 16)
+    .slice(0, 8)
+    .map(({ score: _score, ...rest }) => rest);
+
+  // Release artists: union of followed + liked-song primary artists + top played artists
+  const releaseArtistSeen = new Set<string>();
+  const releaseArtists: TasteArtistSeed[] = [];
+  const pushReleaseArtist = (artist: TasteArtistSeed) => {
+    const cleanName = decodeHtml(artist.name || '').trim();
+    if (!cleanName) return;
+    const key = cleanName.toLowerCase();
+    if (releaseArtistSeen.has(key) || releaseArtists.length >= 8) return;
+    releaseArtistSeen.add(key);
+    releaseArtists.push({
+      id: artist.id || key.replace(/[^a-z0-9]+/g, '-'),
+      name: cleanName,
+      source: artist.source || 'jiosaavn',
+      ...(artist.image ? { image: artist.image } : {}),
+      ...(artist.language ? { language: artist.language } : {}),
+    });
+  };
+  for (const fa of followedArtists) {
+    pushReleaseArtist({
+      id: fa.id,
+      name: fa.name,
+      source: fa.source || 'jiosaavn',
+      image: fa.image || fa.image_url,
+      language: artistLangMap.get((fa.name || '').toLowerCase()),
+    });
+  }
+  for (const ls of likedSongs) {
+    const firstArtist = splitArtists(ls.artist)[0];
+    if (!firstArtist) continue;
+    pushReleaseArtist({
+      id: ls.artistId || firstArtist.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      name: firstArtist,
+      source: ls.source || 'jiosaavn',
+      language: normalizeLanguage(ls.language) || artistLangMap.get(firstArtist.toLowerCase()),
+    });
+  }
+  for (const ta of topArtists) {
+    pushReleaseArtist(ta);
+  }
+
+  const heardIds = Array.from(heardRecencyById.entries())
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, MAX_HEARD_ENTRIES)
+    .map(([id]) => id);
+  const heardKeys = Array.from(heardRecencyByKey.entries())
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, MAX_HEARD_ENTRIES)
+    .map(([key]) => key);
 
   // 6. Build topLanguages (top 1-3 normalized lowercase languages backed by positive signals)
   const topLanguages = Array.from(languageScores.entries())
@@ -705,18 +829,31 @@ export function computeTasteProfile(input: ComputeTasteProfileInput): TasteProfi
 
   const canonicalHashInput = JSON.stringify({
     a: topArtists.map(a => a.name.toLowerCase()),
+    m: midArtists.map(a => a.name.toLowerCase()),
+    r: releaseArtists.map(a => a.name.toLowerCase()),
     l: topLanguages,
     t: seedTracks.map(t => t.id),
     s: starterArtists.map(a => a.name.toLowerCase()),
     e: excludeIds,
+    tod: timeOfDay,
+    slot: rotationSlot,
+    day: dailyDateKey,
   });
 
   return {
     topArtists,
+    midArtists,
+    releaseArtists,
     topLanguages,
     seedTracks,
     starterArtists,
     excludeIds,
+    heardIds,
+    heardKeys,
+    timeOfDay,
+    timeOfDayPlays,
+    rotationSlot,
+    dailyDateKey,
     totalPlays,
     profileHash: hashProfileString(canonicalHashInput),
   };

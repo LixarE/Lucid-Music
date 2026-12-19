@@ -6,9 +6,14 @@ const {
   getYTMusic,
   normalizeImage,
   transformSong: transformYtmSong,
+  getAlbumDetails: getYtmAlbumDetails,
   getArtistDetails: getYtmArtistDetails,
   getPlaylistDetails: getYtmPlaylistDetails,
 } = require('./ytmusicClient');
+const {
+  resolveTopGenres,
+  getGenreSearchQueries,
+} = require('./genreService');
 const {
   saavnApi,
   normalizeLanguages,
@@ -18,13 +23,26 @@ const {
 } = require('./jiosaavnClient');
 
 const HOME_CACHE_MAX = 40;
-const HOME_CACHE_TTL_MS = 30 * 60 * 1000;
+const HOME_CACHE_TTL_MS = 4 * 60 * 60 * 1000;
+const DAILY_MIX_CACHE_MAX = 40;
+const DAILY_MIX_TTL_MS = 24 * 60 * 60 * 1000;
 const CHART_CACHE_MAX = 80;
-const CHART_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
+const CHART_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const ROTATION_HISTORY_MAX = 40;
+const ROTATION_COOLDOWN_COUNT = 2;
+const VALID_TIME_OF_DAY = new Set(['morning', 'afternoon', 'evening', 'night']);
+const TIME_OF_DAY_LABELS = {
+  morning: 'Morning',
+  afternoon: 'Afternoon',
+  evening: 'Evening',
+  night: 'Night',
+};
 
 const YT_VIDEO_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
 
 const homeCache = new Map();
+const dailyMixCache = new Map();
+const rotationHistoryCache = new Map();
 const chartCache = new Map();
 
 function getCacheEntry(cache, key, ttlMs) {
@@ -107,9 +125,32 @@ function sanitizeSeedTrack(raw) {
   return { id, title, artist, album, albumArt, source };
 }
 
+function sanitizeStringList(rawList, maxItems = 500) {
+  const out = [];
+  if (!Array.isArray(rawList)) return out;
+  for (const item of rawList.slice(0, maxItems)) {
+    if (typeof item === 'string' && item.trim()) {
+      out.push(item.trim().slice(0, 180));
+    } else if (typeof item === 'number' && Number.isFinite(item)) {
+      out.push(String(item));
+    }
+  }
+  return out;
+}
+
 function sanitizeProfile(rawProfile) {
   const clean = stripProtoPollutionKeys(rawProfile);
   const topArtists = (Array.isArray(clean.topArtists) ? clean.topArtists : [])
+    .slice(0, 8)
+    .map(sanitizeArtistEntry)
+    .filter(Boolean);
+
+  const midArtists = (Array.isArray(clean.midArtists) ? clean.midArtists : [])
+    .slice(0, 8)
+    .map(sanitizeArtistEntry)
+    .filter(Boolean);
+
+  const releaseArtists = (Array.isArray(clean.releaseArtists) ? clean.releaseArtists : [])
     .slice(0, 8)
     .map(sanitizeArtistEntry)
     .filter(Boolean);
@@ -131,27 +172,54 @@ function sanitizeProfile(rawProfile) {
     .map(sanitizeSeedTrack)
     .filter(Boolean);
 
-  const excludeIds = [];
-  if (Array.isArray(clean.excludeIds)) {
-    for (const rawId of clean.excludeIds.slice(0, 500)) {
-      if (typeof rawId === 'string' && rawId.trim()) {
-        excludeIds.push(rawId.trim().slice(0, 128));
-      } else if (typeof rawId === 'number' && Number.isFinite(rawId)) {
-        excludeIds.push(String(rawId));
-      }
-    }
-  }
+  const excludeIds = sanitizeStringList(clean.excludeIds, 500);
+  const heardIds = sanitizeStringList(clean.heardIds, 500);
+  const heardKeys = sanitizeStringList(clean.heardKeys, 500).map((k) => k.toLowerCase());
+
+  const rawTod = typeof clean.timeOfDay === 'string' ? clean.timeOfDay.trim().toLowerCase() : '';
+  const timeOfDay = VALID_TIME_OF_DAY.has(rawTod) ? rawTod : getCurrentTimeOfDay();
+  const rotationSlot = Number.isFinite(Number(clean.rotationSlot))
+    ? Math.floor(Number(clean.rotationSlot))
+    : Math.floor(Date.now() / HOME_CACHE_TTL_MS);
+
+  const rawDateKey = typeof clean.dailyDateKey === 'string' ? clean.dailyDateKey.trim() : '';
+  const dailyDateKey = /^\d{4}-\d{2}-\d{2}$/.test(rawDateKey) ? rawDateKey : getCurrentLocalDateKey();
 
   const totalPlays = Math.max(0, parseInt(clean.totalPlays, 10) || 0);
+  const timeOfDayPlays = Math.max(0, parseInt(clean.timeOfDayPlays, 10) || 0);
 
   return {
     totalPlays,
+    timeOfDayPlays,
     topArtists,
+    midArtists,
+    releaseArtists,
     topLanguages,
     seedTracks,
     starterArtists,
     excludeIds,
+    heardIds,
+    heardKeys,
+    timeOfDay,
+    rotationSlot,
+    dailyDateKey,
   };
+}
+
+function getCurrentLocalDateKey() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getCurrentTimeOfDay() {
+  const hour = new Date().getHours();
+  if (hour >= 5 && hour < 12) return 'morning';
+  if (hour >= 12 && hour < 17) return 'afternoon';
+  if (hour >= 17 && hour < 21) return 'evening';
+  return 'night';
 }
 
 function computeHash(payload) {
@@ -623,171 +691,395 @@ async function buildDailyMixChart(profile, excludeSet, tasteHash, yt, ytm) {
   if (combined.length === 0) return null;
 
   const seedNames = [...new Set(seeds.map((s) => s.artist).filter(Boolean))].slice(0, 3);
+  const todLabel = TIME_OF_DAY_LABELS[profile.timeOfDay] || 'Daily';
+  const subtitle =
+    seedNames.length > 0
+      ? `${todLabel} mix • ${seedNames.join(', ')}`
+      : `Your ${todLabel.toLowerCase()} rotation`;
+
   return buildChartPayload({
     id: `disc_daily_${tasteHash}`,
-    title: 'Daily Mix — Top 25 For You',
-    subtitle: seedNames.length > 0 ? `Inspired by ${seedNames.join(', ')}` : 'Personalized daily rotation',
-    description: 'A balanced mix of fresh discoveries and familiar favorites tailored to your recent plays.',
+    title: 'Daily Mix',
+    subtitle,
+    description: `A balanced mix of fresh discoveries and familiar favorites shaped for your ${todLabel.toLowerCase()} listening.`,
     songs: combined,
     chartType: 'dynamic',
     source: 'discover',
   });
 }
 
-async function buildArtistCharts(mergedArtists, excludeSet, tasteHash, ytm) {
-  const targetArtists = mergedArtists.slice(0, 2);
-  if (targetArtists.length === 0) return [];
-
-  const settled = await Promise.allSettled(
-    targetArtists.map((artist) => fetchArtistSongsAndRelated(artist, ytm))
-  );
-
-  const charts = [];
-  settled.forEach((res, idx) => {
-    if (res.status !== 'fulfilled') return;
-    const { artistName, ownSongs, relatedSongs } = res.value;
-    const artistKey = normalizeTextKey(artistName);
-
-    const ownFiltered = collectUniqueTracks(ownSongs, excludeSet, {
-      maxTracks: 10,
-      maxPerArtist: 10,
-    });
-    const usedIds = new Set(ownFiltered.map((t) => t.id));
-    const usedKeys = new Set(ownFiltered.map(getTrackDedupKey));
-
-    // Surface collaborators and unheard related tracks cleanly
-    const sortedRelated = [...relatedSongs].sort((a, b) => {
-      const aSame = getPrimaryArtistKey(a) === artistKey ? 1 : 0;
-      const bSame = getPrimaryArtistKey(b) === artistKey ? 1 : 0;
-      return aSame - bSame;
-    });
-
-    const relatedFiltered = collectUniqueTracks(sortedRelated, excludeSet, {
-      maxTracks: 20 - ownFiltered.length,
-      maxPerArtist: 3,
-      existingIds: usedIds,
-      existingKeys: usedKeys,
-    });
-
-    const songs = [...ownFiltered, ...relatedFiltered].slice(0, 20);
-    if (songs.length === 0) return;
-
-    charts.push(
-      buildChartPayload({
-        id: `disc_artist_${idx}_${tasteHash}`,
-        title: `Because You Listen to ${artistName}`,
-        subtitle: `${artistName} & similar collaborators`,
-        description: `Top tracks from ${artistName} paired with related voices and collaborations.`,
-        songs,
-        chartType: 'dynamic',
-        source: 'discover',
-      })
-    );
-  });
-
-  return charts;
+function normalizeCooldownList(list) {
+  const seen = new Set();
+  const out = [];
+  for (const raw of Array.isArray(list) ? list : []) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    const key = normalizeTextKey(trimmed);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+  }
+  return out.slice(-ROTATION_COOLDOWN_COUNT);
 }
 
-async function buildTasteTrendingChart(profile, exploreTrending, excludeSet, tasteHash, ytm) {
-  const langs = profile.topLanguages.slice(0, 2);
-  const topArtist = profile.topArtists[0]?.name || profile.starterArtists[0]?.name || '';
+function pushCooldownList(existingList, nextValue) {
+  const clean = typeof nextValue === 'string' ? nextValue.trim() : '';
+  if (!clean) return normalizeCooldownList(existingList);
+  const nextKey = normalizeTextKey(clean);
+  const filtered = normalizeCooldownList(existingList).filter(
+    (item) => normalizeTextKey(item) !== nextKey
+  );
+  filtered.push(clean);
+  return filtered.slice(-ROTATION_COOLDOWN_COUNT);
+}
 
-  const queries = [];
-  for (const lang of langs) {
-    queries.push(ytm.searchSongs(`${lang} top hits`).catch(() => []));
-  }
-  if (topArtist) {
-    queries.push(ytm.searchSongs(`${topArtist} similar`).catch(() => []));
+function seededPick(
+  items,
+  seedString,
+  { avoidValues = [], keyFn = (x) => String(x || '') } = {}
+) {
+  if (!Array.isArray(items) || items.length === 0) return null;
+  if (items.length === 1) return items[0];
+
+  const avoidKeys = avoidValues
+    .map((v) => normalizeTextKey(v))
+    .filter(Boolean)
+    .slice(-ROTATION_COOLDOWN_COUNT);
+
+  let activePool = items;
+  if (avoidKeys.length > 0) {
+    const excludeAll = new Set(avoidKeys);
+    const fullFiltered = items.filter((item) => !excludeAll.has(normalizeTextKey(keyFn(item))));
+    if (fullFiltered.length > 0) {
+      activePool = fullFiltered;
+    } else if (avoidKeys.length > 1) {
+      // Fall back to excluding only the most recent pick when candidate list has <= 2 entries
+      const mostRecent = avoidKeys[avoidKeys.length - 1];
+      const latestFiltered = items.filter((item) => normalizeTextKey(keyFn(item)) !== mostRecent);
+      if (latestFiltered.length > 0) activePool = latestFiltered;
+    }
   }
 
-  let playlistTracks = [];
-  if (langs[0]) {
-    try {
-      const playlists = await ytm.searchPlaylists(`${langs[0]} hits`);
-      const firstPlId = playlists?.[0]?.playlistId;
-      if (firstPlId) {
-        const plDetails = await getYtmPlaylistDetails(firstPlId).catch(() => null);
-        playlistTracks = plDetails?.songs || [];
+  const digest = crypto.createHash('sha1').update(String(seedString)).digest();
+  const num = digest.readUInt32BE(0);
+  return activePool[num % activePool.length];
+}
+
+function interleaveArrays(arrays, maxTotal = 20) {
+  const result = [];
+  let maxLen = 0;
+  for (const arr of arrays) {
+    if (Array.isArray(arr) && arr.length > maxLen) maxLen = arr.length;
+  }
+  for (let i = 0; i < maxLen && result.length < maxTotal; i++) {
+    for (const arr of arrays) {
+      if (i < arr.length) {
+        result.push(arr[i]);
+        if (result.length >= maxTotal) break;
       }
-    } catch {
-      // ignore playlist fallback errors
     }
   }
+  return result;
+}
 
-  const searchResults = await Promise.allSettled(queries);
-  const tasteSongs = [];
-  for (const res of searchResults) {
-    if (res.status === 'fulfilled') {
-      tasteSongs.push(...(res.value || []).map(transformYtmSong).filter(Boolean));
+async function resolveYtmArtistCatalog(artist, ytm) {
+  let artistId = '';
+  let resolvedName = artist?.name || '';
+  if (!resolvedName && !artist?.id) return null;
+
+  try {
+    if (artist.id && artist.id.startsWith('UC')) {
+      artistId = artist.id;
+    } else if (resolvedName) {
+      const found = await ytm.searchArtists(resolvedName).catch(() => []);
+      const nameKey = normalizeTextKey(resolvedName);
+      const exact = (found || []).find(
+        (a) => a?.artistId?.startsWith('UC') && normalizeTextKey(a.name) === nameKey
+      );
+      const fallback = (found || []).find((a) => a?.artistId?.startsWith('UC'));
+      const match = exact || fallback;
+      if (match) {
+        artistId = match.artistId;
+        resolvedName = match.name || resolvedName;
+      }
     }
+    if (!artistId) return null;
+    const details = await getYtmArtistDetails(artistId).catch(() => null);
+    if (!details) return null;
+    return {
+      artistId,
+      name: details.name || resolvedName,
+      topSongs: Array.isArray(details.topSongs) ? details.topSongs : [],
+      topAlbums: Array.isArray(details.topAlbums) ? details.topAlbums : [],
+    };
+  } catch {
+    return null;
   }
+}
 
-  const tasteKeywords = new Set(
-    [...langs, ...profile.topArtists.map((a) => a.name), ...profile.starterArtists.map((a) => a.name)]
-      .map(normalizeTextKey)
-      .filter(Boolean)
+async function buildNewReleasesChart(releaseArtists, excludeSet, tasteHash, ytm) {
+  const targets = releaseArtists.slice(0, 6);
+  if (targets.length === 0) return null;
+
+  const currentYear = new Date().getFullYear();
+  const settled = await Promise.allSettled(
+    targets.map(async (artist) => {
+      const catalog = await resolveYtmArtistCatalog(artist, ytm);
+      if (!catalog || catalog.topAlbums.length === 0) return [];
+
+      // Sort albums & singles strictly newest-first by year
+      const sortedReleases = [...catalog.topAlbums]
+        .filter((alb) => alb && alb.id)
+        .sort((a, b) => (parseInt(b.year, 10) || 0) - (parseInt(a.year, 10) || 0));
+
+      const recentReleases = sortedReleases.filter(
+        (alb) => (parseInt(alb.year, 10) || 0) >= currentYear - 1
+      );
+      const chosenReleases = (recentReleases.length > 0 ? recentReleases : sortedReleases).slice(0, 2);
+
+      const albumResults = await Promise.allSettled(
+        chosenReleases.map((alb) => getYtmAlbumDetails(alb.id))
+      );
+
+      const tracks = [];
+      for (let i = 0; i < albumResults.length; i++) {
+        const res = albumResults[i];
+        if (res.status !== 'fulfilled' || !res.value?.songs?.length) continue;
+        const releaseYear = parseInt(res.value.year || chosenReleases[i].year, 10) || 0;
+        for (const s of res.value.songs.slice(0, 4)) {
+          tracks.push({ ...s, year: s.year || (releaseYear ? String(releaseYear) : '') });
+        }
+      }
+      return tracks;
+    })
   );
 
-  const prioritizedExplore = [...exploreTrending].sort((a, b) => {
-    const aText = normalizeTextKey(`${a.title} ${a.artist} ${a.album}`);
-    const bText = normalizeTextKey(`${b.title} ${b.artist} ${b.album}`);
-    const aMatch = [...tasteKeywords].some((kw) => aText.includes(kw)) ? 1 : 0;
-    const bMatch = [...tasteKeywords].some((kw) => bText.includes(kw)) ? 1 : 0;
-    return bMatch - aMatch;
-  });
+  const perArtistBuckets = settled
+    .filter((r) => r.status === 'fulfilled' && r.value.length > 0)
+    .map((r) => r.value);
 
-  const combinedPool = [...tasteSongs, ...playlistTracks, ...prioritizedExplore];
-  const songs = collectUniqueTracks(combinedPool, excludeSet, {
-    maxTracks: 25,
-    maxPerArtist: 3,
+  if (perArtistBuckets.length === 0) return null;
+
+  const interleaved = interleaveArrays(perArtistBuckets, 60);
+  const songs = collectUniqueTracks(interleaved, excludeSet, {
+    maxTracks: 20,
+    maxPerArtist: 4,
   });
 
   if (songs.length === 0) return null;
 
-  const langLabel = langs.length > 0 ? langs.map(capitalize).join(' & ') : 'Your';
+  const artistNames = targets.slice(0, 3).map((a) => a.name).filter(Boolean);
   return buildChartPayload({
-    id: `disc_taste_${tasteHash}`,
-    title: 'Trending in Your Taste',
-    subtitle: `${langLabel} chart movers & similar vibes`,
-    description: 'Trending tracks prioritized for your preferred languages and listening taste.',
+    id: `disc_releases_${tasteHash}`,
+    title: 'New Releases',
+    subtitle:
+      artistNames.length > 0
+        ? `Latest drops from ${artistNames.join(', ')} & more`
+        : 'Latest singles & albums from your artists',
+    description: 'The newest singles and albums from artists you follow, like, and play often.',
     songs,
     chartType: 'dynamic',
     source: 'discover',
   });
 }
 
-async function buildFreshForYouChart(profile, exploreNewReleases, jioTrending, excludeSet, tasteHash, ytm) {
-  const primaryLang = profile.topLanguages[0] || '';
-  const leadArtist = profile.topArtists[0]?.name || profile.starterArtists[0]?.name || '';
-  const query = primaryLang
-    ? `${primaryLang} new music releases`
-    : leadArtist
-      ? `${leadArtist} new songs`
-      : 'new music releases';
+async function buildMoreLikeArtistChart(selectedArtist, excludeSet, tasteHash, ytm, todLabel) {
+  if (!selectedArtist) return null;
+  const { artistName, ownSongs, relatedSongs } = await fetchArtistSongsAndRelated(selectedArtist, ytm);
+  const artistKey = normalizeTextKey(artistName);
 
-  const searchRes = await ytm.searchSongs(query).catch(() => []);
-  const searchedSongs = (searchRes || []).map(transformYtmSong).filter(Boolean);
+  // Strictly prioritize tracks by the selected artist for the first up to 5 slots
+  const artistPrimarySongs = ownSongs.filter((t) => getPrimaryArtistKey(t) === artistKey);
+  const artistOtherSongs = ownSongs.filter((t) => getPrimaryArtistKey(t) !== artistKey);
 
-  const pool = [...searchedSongs, ...exploreNewReleases, ...(jioTrending || [])];
-  const songs = collectUniqueTracks(pool, excludeSet, {
-    maxTracks: 20,
-    maxPerArtist: 3,
+  const leadSongs = collectUniqueTracks(
+    [...artistPrimarySongs, ...artistOtherSongs],
+    excludeSet,
+    { maxTracks: 5, maxPerArtist: 5 }
+  );
+
+  const usedIds = new Set(leadSongs.map((t) => t.id));
+  const usedKeys = new Set(leadSongs.map(getTrackDedupKey));
+
+  // Remaining ~15 songs: collaborators & similar artists (avoid repeating selected artist as primary)
+  const similarOnly = relatedSongs.filter((t) => getPrimaryArtistKey(t) !== artistKey);
+  let similarSongs = collectUniqueTracks(similarOnly, excludeSet, {
+    maxTracks: 20 - leadSongs.length,
+    maxPerArtist: 2,
+    existingIds: usedIds,
+    existingKeys: usedKeys,
   });
 
-  if (songs.length < 12 && thirdArtist) {
-    const extraSongs = await ytm.searchSongs(`${thirdArtist.name} songs`).catch(() => []);
-    const mergedPool = [
-      ...pool,
-      ...(extraSongs || []).map(transformYtmSong).filter(Boolean),
-    ];
-    songs.splice(
-      0,
-      songs.length,
-      ...collectUniqueTracks(mergedPool, excludeSet, {
-        maxTracks: 20,
+  if (leadSongs.length + similarSongs.length < 20) {
+    const extraSearch = await ytm.searchSongs(`${artistName} similar artists`).catch(() => []);
+    const extraTracks = (extraSearch || [])
+      .map(transformYtmSong)
+      .filter((t) => t && getPrimaryArtistKey(t) !== artistKey);
+    for (const t of similarSongs) {
+      usedIds.add(t.id);
+      usedKeys.add(getTrackDedupKey(t));
+    }
+    const backfill = collectUniqueTracks([...extraTracks, ...similarOnly], excludeSet, {
+      maxTracks: 20 - leadSongs.length - similarSongs.length,
+      maxPerArtist: 3,
+      existingIds: usedIds,
+      existingKeys: usedKeys,
+    });
+    similarSongs = [...similarSongs, ...backfill];
+  }
+
+  const songs = [...leadSongs, ...similarSongs].slice(0, 20);
+  if (songs.length === 0) return null;
+
+  return buildChartPayload({
+    id: `disc_more_like_${tasteHash}`,
+    title: `More Like ${artistName}`,
+    subtitle: `${todLabel} spotlight • ${artistName} & similar sounds`,
+    description: `Starts with up to 5 tracks from ${artistName}, followed by similar artists and collaborators.`,
+    songs,
+    chartType: 'dynamic',
+    source: 'discover',
+  });
+}
+
+async function buildNewAndFreshUnheardChart(
+  profile,
+  mergedArtists,
+  topGenres,
+  excludeSet,
+  heardIdSet,
+  heardKeySet,
+  newReleaseIds,
+  tasteHash,
+  yt,
+  ytm
+) {
+  const combinedExclude = new Set([...excludeSet, ...heardIdSet, ...newReleaseIds]);
+  const topArtistKeys = new Set(mergedArtists.slice(0, 5).map((a) => normalizeTextKey(a.name)));
+  const todLabel = TIME_OF_DAY_LABELS[profile.timeOfDay] || 'Your';
+
+  const topPoolPromise = (async () => {
+    const picks = mergedArtists.slice(0, 3);
+    const catalogs = await Promise.allSettled(picks.map((a) => resolveYtmArtistCatalog(a, ytm)));
+    const tracks = [];
+    for (const res of catalogs) {
+      if (res.status === 'fulfilled' && res.value?.topSongs?.length) {
+        tracks.push(...res.value.topSongs);
+      }
+    }
+    return tracks;
+  })();
+
+  const midPoolPromise = (async () => {
+    const midTargets = (profile.midArtists || []).slice(0, 3);
+    if (midTargets.length === 0) return [];
+    const results = await Promise.allSettled(midTargets.map((a) => ytm.searchSongs(a.name)));
+    const tracks = [];
+    for (const res of results) {
+      if (res.status === 'fulfilled') {
+        tracks.push(...(res.value || []).map(transformYtmSong).filter(Boolean));
+      }
+    }
+    return tracks;
+  })();
+
+  const adjacentPoolPromise = (async () => {
+    const tracks = [];
+    const altSeed = profile.seedTracks[1] || profile.seedTracks[0];
+    const genreQuery = topGenres[0]
+      ? getGenreSearchQueries(topGenres[0], profile.topLanguages).songQueries[0]
+      : '';
+    const altGenreQuery = topGenres[1]
+      ? getGenreSearchQueries(topGenres[1], profile.topLanguages).songQueries[0]
+      : '';
+
+    const tasks = [];
+    if (altSeed) {
+      tasks.push(
+        (async () => {
+          const vid = await resolveYtmVideoId(altSeed, ytm);
+          if (!vid) return [];
+          const rel = await yt.music.getRelated(vid);
+          return parseRelatedTracks(rel);
+        })()
+      );
+    }
+    if (genreQuery) {
+      tasks.push(
+        ytm.searchSongs(genreQuery).then((r) => (r || []).map(transformYtmSong).filter(Boolean))
+      );
+    }
+    if (altGenreQuery) {
+      tasks.push(
+        ytm.searchSongs(altGenreQuery).then((r) => (r || []).map(transformYtmSong).filter(Boolean))
+      );
+    }
+
+    const settled = await Promise.allSettled(tasks);
+    for (const res of settled) {
+      if (res.status === 'fulfilled') tracks.push(...res.value);
+    }
+    return tracks.filter((t) => !topArtistKeys.has(getPrimaryArtistKey(t)));
+  })();
+
+  const [topRaw, midRaw, adjRaw] = await Promise.all([
+    topPoolPromise,
+    midPoolPromise,
+    adjacentPoolPromise,
+  ]);
+
+  const filterUnheard = (arr) =>
+    (arr || []).filter((t) => {
+      if (!t || !t.id || !t.title) return false;
+      if (combinedExclude.has(t.id)) return false;
+      const key = getTrackDedupKey(t);
+      if (key !== '::' && heardKeySet.has(key)) return false;
+      return true;
+    });
+
+  const poolA = collectUniqueTracks(filterUnheard(topRaw), combinedExclude, {
+    maxTracks: 7,
+    maxPerArtist: 3,
+    existingKeys: heardKeySet,
+  });
+  const usedIds = new Set(poolA.map((t) => t.id));
+  const usedKeys = new Set([...heardKeySet, ...poolA.map(getTrackDedupKey)]);
+
+  const poolB = collectUniqueTracks(filterUnheard(midRaw), combinedExclude, {
+    maxTracks: 6,
+    maxPerArtist: 2,
+    existingIds: usedIds,
+    existingKeys: usedKeys,
+  });
+  for (const t of poolB) {
+    usedIds.add(t.id);
+    usedKeys.add(getTrackDedupKey(t));
+  }
+
+  const poolC = collectUniqueTracks(filterUnheard(adjRaw), combinedExclude, {
+    maxTracks: 20 - poolA.length - poolB.length,
+    maxPerArtist: 2,
+    existingIds: usedIds,
+    existingKeys: usedKeys,
+  });
+  for (const t of poolC) {
+    usedIds.add(t.id);
+    usedKeys.add(getTrackDedupKey(t));
+  }
+
+  let songs = interleaveArrays([poolC, poolA, poolB], 20);
+  if (songs.length < 20) {
+    const backfill = collectUniqueTracks(
+      filterUnheard([...adjRaw, ...midRaw, ...topRaw]),
+      combinedExclude,
+      {
+        maxTracks: 20 - songs.length,
         maxPerArtist: 3,
-      })
+        existingIds: usedIds,
+        existingKeys: usedKeys,
+      }
     );
+    songs = [...songs, ...backfill];
   }
 
   if (songs.length === 0) return null;
@@ -795,85 +1087,65 @@ async function buildFreshForYouChart(profile, exploreNewReleases, jioTrending, e
   return buildChartPayload({
     id: `disc_fresh_${tasteHash}`,
     title: 'New & Fresh For You',
-    subtitle: primaryLang ? `Fresh ${capitalize(primaryLang)} picks & new drops` : 'Latest releases matching your taste',
-    description: 'Recent releases and fresh drops curated from your languages and favorite sounds.',
-    songs,
+    subtitle: `${todLabel} unheard mix • Familiar vibes & new voices`,
+    description: '20 songs you have not listened to yet, blended from top artists, occasional favorites, and adjacent discoveries.',
+    songs: songs.slice(0, 20),
     chartType: 'dynamic',
     source: 'discover',
   });
 }
 
-async function buildRadarChart(profile, mergedArtists, excludeSet, tasteHash, yt, ytm) {
-  const thirdArtist = mergedArtists[2];
-  const primaryLang = profile.topLanguages[0];
-  if (!thirdArtist && !primaryLang && profile.seedTracks.length < 2) return null;
+async function buildMoreOfGenreChart(selectedGenre, topLanguages, excludeSet, tasteHash, ytm, todLabel) {
+  if (!selectedGenre) return null;
+  const { playlistQuery, songQueries } = getGenreSearchQueries(selectedGenre, topLanguages);
 
-  const query = thirdArtist
-    ? `${thirdArtist.name} hits`
-    : primaryLang
-      ? `${primaryLang} essential hits`
-      : `${profile.seedTracks[1].artist || profile.seedTracks[1].title} radio`;
-
-  const [searchRes, secondaryRelated] = await Promise.allSettled([
-    ytm.searchSongs(query),
+  const [plTracksRes, ...songSearchResults] = await Promise.allSettled([
     (async () => {
-      const altSeed = profile.seedTracks[1] || profile.seedTracks[0];
-      if (!altSeed) return [];
-      const vid = await resolveYtmVideoId(altSeed, ytm);
-      if (!vid) return [];
-      const rel = await yt.music.getRelated(vid);
-      return parseRelatedTracks(rel);
+      const playlists = await ytm.searchPlaylists(playlistQuery).catch(() => []);
+      const firstId = playlists?.[0]?.playlistId;
+      if (!firstId) return [];
+      const details = await getYtmPlaylistDetails(firstId).catch(() => null);
+      return details?.songs || [];
     })(),
+    ...songQueries.map((q) =>
+      ytm.searchSongs(q).then((res) => (res || []).map(transformYtmSong).filter(Boolean))
+    ),
   ]);
 
-  const pool = [
-    ...(searchRes.status === 'fulfilled' ? (searchRes.value || []).map(transformYtmSong).filter(Boolean) : []),
-    ...(secondaryRelated.status === 'fulfilled' ? secondaryRelated.value : []),
-  ];
+  const pool = [];
+  if (plTracksRes.status === 'fulfilled') pool.push(...plTracksRes.value);
+  for (const res of songSearchResults) {
+    if (res.status === 'fulfilled') pool.push(...res.value);
+  }
 
-  const songs = collectUniqueTracks(pool, excludeSet, {
+  let songs = collectUniqueTracks(pool, excludeSet, {
     maxTracks: 20,
-    maxPerArtist: 3,
+    maxPerArtist: 2,
   });
 
-  if (songs.length < 12 && thirdArtist) {
-    const extraSongs = await ytm.searchSongs(`${thirdArtist.name} songs`).catch(() => []);
-    const mergedPool = [
-      ...pool,
-      ...(extraSongs || []).map(transformYtmSong).filter(Boolean),
-    ];
-    songs.splice(
-      0,
-      songs.length,
-      ...collectUniqueTracks(mergedPool, excludeSet, {
-        maxTracks: 20,
-        maxPerArtist: 3,
-      })
-    );
+  if (songs.length < 20) {
+    const usedIds = new Set(songs.map((t) => t.id));
+    const usedKeys = new Set(songs.map(getTrackDedupKey));
+    const extra = collectUniqueTracks(pool, excludeSet, {
+      maxTracks: 20 - songs.length,
+      maxPerArtist: 4,
+      existingIds: usedIds,
+      existingKeys: usedKeys,
+    });
+    songs = [...songs, ...extra];
   }
 
   if (songs.length === 0) return null;
 
-  const title = thirdArtist
-    ? `More Like ${thirdArtist.name}`
-    : primaryLang
-      ? `${capitalize(primaryLang)} Essentials Radar`
-      : 'Deep Cuts & Hidden Gems';
-
   return buildChartPayload({
-    id: `disc_radar_${tasteHash}`,
-    title,
-    subtitle: 'Curated deep cuts & essentials',
-    description: 'Hand-picked essentials and adjacent tracks to expand your rotation.',
-    songs,
+    id: `disc_genre_${tasteHash}`,
+    title: `More of ${selectedGenre}`,
+    subtitle: `${todLabel} pick • 20 ${selectedGenre} tracks`,
+    description: `Curated 20-song ${selectedGenre} rotation selected from your top 5 most listened genres.`,
+    songs: songs.slice(0, 20),
     chartType: 'dynamic',
     source: 'discover',
   });
-}
-
-function capitalize(str) {
-  if (!str) return '';
-  return str.charAt(0).toUpperCase() + str.slice(1);
 }
 
 function mergeArtists(topArtists, starterArtists) {
@@ -934,16 +1206,44 @@ async function generateColdStartHome(profile, excludeSet, yt) {
   };
 }
 
-async function generateDiscoverHome(rawProfile = {}, { forceRefresh = false } = {}) {
+async function generateDiscoverHome(
+  rawProfile = {},
+  {
+    forceRefresh = false,
+    rotationNonce = '',
+    lastArtist = '',
+    lastGenre = '',
+    recentArtists = [],
+    recentGenres = [],
+  } = {}
+) {
   const profile = sanitizeProfile(rawProfile);
   const excludeSet = new Set(profile.excludeIds);
-  const tasteHash = computeHash({
+  const heardIdSet = new Set(profile.heardIds);
+  const heardKeySet = new Set(profile.heardKeys);
+  const todLabel = TIME_OF_DAY_LABELS[profile.timeOfDay] || 'Daily';
+  const nonceStr = typeof rotationNonce === 'string' || typeof rotationNonce === 'number'
+    ? String(rotationNonce).slice(0, 64)
+    : '';
+  const slotSeed = `${profile.dailyDateKey}:${profile.timeOfDay}:${profile.rotationSlot}:${forceRefresh ? (nonceStr || Date.now()) : 'slot'}`;
+
+  // Stable base taste signature (excludes timeOfDay/rotationSlot/nonce so Daily Mix stays fixed all day)
+  const baseTasteKey = computeHash({
     topArtists: profile.topArtists.map((a) => a.id || a.name.toLowerCase()),
     topLanguages: profile.topLanguages,
     seedTracks: profile.seedTracks.map((s) => s.id || `${s.title}:${s.artist}`.toLowerCase()),
     starterArtists: profile.starterArtists.map((a) => a.id || a.name.toLowerCase()),
   });
-  const homeCacheKey = `${tasteHash}:${profile.topLanguages.join(',')}:${profile.totalPlays < 5 ? 'c' : 'p'}:${profile.excludeIds.length}`;
+  const dailyMixCacheKey = `${baseTasteKey}:${profile.dailyDateKey}`;
+
+  const tasteHash = computeHash({
+    baseTasteKey,
+    dailyDateKey: profile.dailyDateKey,
+    timeOfDay: profile.timeOfDay,
+    rotationSlot: profile.rotationSlot,
+    ...(nonceStr ? { nonce: nonceStr } : {}),
+  });
+  const homeCacheKey = `${tasteHash}:${profile.topLanguages.join(',')}:${profile.totalPlays < 5 ? 'c' : 'p'}:${profile.excludeIds.length}:${profile.heardIds.length}`;
 
   if (!forceRefresh) {
     const cached = getCacheEntry(homeCache, homeCacheKey, HOME_CACHE_TTL_MS);
@@ -955,7 +1255,8 @@ async function generateDiscoverHome(rawProfile = {}, { forceRefresh = false } = 
   const isColdStart =
     profile.totalPlays < 5 &&
     profile.starterArtists.length === 0 &&
-    profile.seedTracks.length === 0;
+    profile.seedTracks.length === 0 &&
+    profile.topArtists.length === 0;
 
   if (isColdStart) {
     const coldPayload = await generateColdStartHome(profile, excludeSet, yt);
@@ -963,76 +1264,129 @@ async function generateDiscoverHome(rawProfile = {}, { forceRefresh = false } = 
     return coldPayload;
   }
 
+  // Merge client-persisted & server-side cooldown histories (last 2 picks)
+  const storedHistory = getCacheEntry(rotationHistoryCache, baseTasteKey, DAILY_MIX_TTL_MS) || {
+    recentArtists: [],
+    recentGenres: [],
+  };
+  const artistAvoidList = normalizeCooldownList([
+    ...storedHistory.recentArtists,
+    ...(Array.isArray(recentArtists) ? recentArtists : []),
+    ...(lastArtist ? [lastArtist] : []),
+  ]);
+  const genreAvoidList = normalizeCooldownList([
+    ...storedHistory.recentGenres,
+    ...(Array.isArray(recentGenres) ? recentGenres : []),
+    ...(lastGenre ? [lastGenre] : []),
+  ]);
+
   const mergedArtists = mergeArtists(profile.topArtists, profile.starterArtists);
+  const releaseArtists = mergeArtists(profile.releaseArtists, mergedArtists);
+  const top5Artists = mergedArtists.slice(0, 5);
 
-  // Fetch shared upstream sources (explore + JioSaavn home) once in parallel with artist & daily builds
-  const explorePromise = yt.music.getExplore().catch(() => null);
-  const jioPromise = getJioSaavnHomePayload(profile.topLanguages).catch(() => ({
-    charts: [],
-    trending: [],
-  }));
+  // Pick 1 artist from top 5 excluding the last 2 selected artists
+  const selectedArtist = seededPick(top5Artists, `${slotSeed}:artist`, {
+    avoidValues: artistAvoidList,
+    keyFn: (a) => a?.name || '',
+  });
 
-  const [dailyRes, artistChartsRes, exploreRes, jioHome] = await Promise.all([
-    buildDailyMixChart(profile, excludeSet, tasteHash, yt, ytm).catch((err) => {
-      console.warn('[Discover] Daily Mix error:', err.message);
+  const [topGenres, jioHome] = await Promise.all([
+    resolveTopGenres(mergedArtists, {
+      seedTracks: profile.seedTracks,
+      topLanguages: profile.topLanguages,
+      limit: 5,
+    }).catch(() => []),
+    getJioSaavnHomePayload(profile.topLanguages).catch(() => ({
+      charts: [],
+      trending: [],
+    })),
+  ]);
+
+  // Pick 1 genre from top 5 excluding the last 2 selected genres
+  const selectedGenre = seededPick(topGenres, `${slotSeed}:genre`, {
+    avoidValues: genreAvoidList,
+    keyFn: (g) => g || '',
+  });
+
+  // Update cooldown history only when generating a fresh rotation (not on cache hit)
+  const nextRecentArtists = pushCooldownList(artistAvoidList, selectedArtist?.name || '');
+  const nextRecentGenres = pushCooldownList(genreAvoidList, selectedGenre || '');
+  setCacheEntry(
+    rotationHistoryCache,
+    baseTasteKey,
+    { recentArtists: nextRecentArtists, recentGenres: nextRecentGenres },
+    ROTATION_HISTORY_MAX
+  );
+
+  // Reuse today's Daily Mix if already generated (strictly once per day)
+  const cachedDailyMix = getCacheEntry(dailyMixCache, dailyMixCacheKey, DAILY_MIX_TTL_MS);
+  const dailyMixPromise = cachedDailyMix
+    ? Promise.resolve(cachedDailyMix)
+    : buildDailyMixChart(profile, excludeSet, dailyMixCacheKey.replace(/[^a-zA-Z0-9_-]/g, '_'), yt, ytm)
+        .then((chart) => {
+          if (chart) {
+            setCacheEntry(dailyMixCache, dailyMixCacheKey, chart, DAILY_MIX_CACHE_MAX);
+          }
+          return chart;
+        })
+        .catch((err) => {
+          console.warn('[Discover] Daily Mix error:', err.message);
+          return null;
+        });
+
+  // Build #1 Daily Mix (cached daily), #2 New Releases, #4 More Like {artist}, #5 More of {genre} in parallel
+  const [dailyRes, releasesRes, moreLikeRes, moreOfGenreRes] = await Promise.all([
+    dailyMixPromise,
+    buildNewReleasesChart(releaseArtists, excludeSet, tasteHash, ytm).catch((err) => {
+      console.warn('[Discover] New Releases error:', err.message);
       return null;
     }),
-    buildArtistCharts(mergedArtists, excludeSet, tasteHash, ytm).catch((err) => {
-      console.warn('[Discover] Artist charts error:', err.message);
-      return [];
+    buildMoreLikeArtistChart(selectedArtist, excludeSet, tasteHash, ytm, todLabel).catch((err) => {
+      console.warn('[Discover] More Like artist error:', err.message);
+      return null;
     }),
-    explorePromise,
-    jioPromise,
+    buildMoreOfGenreChart(selectedGenre, profile.topLanguages, excludeSet, tasteHash, ytm, todLabel).catch((err) => {
+      console.warn('[Discover] More of genre error:', err.message);
+      return null;
+    }),
   ]);
 
-  const exploreParsed = exploreRes
-    ? parseExploreSections(exploreRes)
-    : { trendingSongs: [], newReleaseSongs: [] };
+  // Build #3 New & Fresh For You strictly excluding heard tracks + tracks already in New Releases
+  const newReleaseIds = new Set((releasesRes?.songs || []).map((s) => s.id));
+  const freshRes = await buildNewAndFreshUnheardChart(
+    profile,
+    mergedArtists,
+    topGenres,
+    excludeSet,
+    heardIdSet,
+    heardKeySet,
+    newReleaseIds,
+    tasteHash,
+    yt,
+    ytm
+  ).catch((err) => {
+    console.warn('[Discover] New & Fresh For You error:', err.message);
+    return null;
+  });
 
-  const [tasteRes, freshRes, radarRes] = await Promise.allSettled([
-    buildTasteTrendingChart(profile, exploreParsed.trendingSongs, excludeSet, tasteHash, ytm),
-    buildFreshForYouChart(profile, exploreParsed.newReleaseSongs, jioHome.trending, excludeSet, tasteHash, ytm),
-    buildRadarChart(profile, mergedArtists, excludeSet, tasteHash, yt, ytm),
-  ]);
-
-  const dynamicCharts = [];
-  if (dailyRes) dynamicCharts.push(dailyRes);
-  if (Array.isArray(artistChartsRes)) dynamicCharts.push(...artistChartsRes);
-  if (tasteRes.status === 'fulfilled' && tasteRes.value) dynamicCharts.push(tasteRes.value);
-  if (freshRes.status === 'fulfilled' && freshRes.value) dynamicCharts.push(freshRes.value);
-  if (dynamicCharts.length < 6 && radarRes.status === 'fulfilled' && radarRes.value) {
-    dynamicCharts.push(radarRes.value);
-  }
-
-  // Graceful fallback if all personalized builders returned empty
-  if (dynamicCharts.length === 0 && exploreParsed.trendingSongs.length > 0) {
-    const fallbackSongs = collectUniqueTracks(exploreParsed.trendingSongs, excludeSet, {
-      maxTracks: 25,
-      maxPerArtist: 3,
-    });
-    if (fallbackSongs.length > 0) {
-      dynamicCharts.push(
-        buildChartPayload({
-          id: `disc_explore_${tasteHash}`,
-          title: 'Trending on YouTube Music',
-          subtitle: 'Popular tracks & new music videos',
-          description: 'Fallback trending tracks while personalized sources are unavailable.',
-          songs: fallbackSongs,
-          chartType: 'editorial',
-          source: 'discover',
-        })
-      );
-    }
-  }
+  // Exact 5-playlist order requested
+  const dynamicCharts = [dailyRes, releasesRes, freshRes, moreLikeRes, moreOfGenreRes].filter(Boolean);
 
   cacheDynamicCharts(dynamicCharts);
 
   const trendingCharts = formatTrendingCharts(jioHome.charts);
   const responsePayload = {
-    madeForYouCharts: dynamicCharts.slice(0, 6).map(toChartSummary),
+    madeForYouCharts: dynamicCharts.slice(0, 5).map(toChartSummary),
     trendingCharts,
     isColdStart: false,
     languages: profile.topLanguages,
+    topGenres,
+    selectedArtist: selectedArtist?.name || '',
+    selectedGenre: selectedGenre || '',
+    recentArtists: nextRecentArtists,
+    recentGenres: nextRecentGenres,
+    timeOfDay: profile.timeOfDay,
+    dailyDateKey: profile.dailyDateKey,
     generatedAt: new Date().toISOString(),
   };
 

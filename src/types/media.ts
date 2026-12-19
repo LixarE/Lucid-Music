@@ -259,12 +259,22 @@ export interface TasteTrackSeed {
   language?: string;
 }
 
+export type TimeOfDayBucket = 'morning' | 'afternoon' | 'evening' | 'night';
+
 export interface TasteProfile {
   topArtists: Array<TasteArtistSeed & { score: number }>;
+  midArtists?: TasteArtistSeed[];
+  releaseArtists?: TasteArtistSeed[];
   topLanguages: string[];
   seedTracks: TasteTrackSeed[];
   starterArtists: TasteArtistSeed[];
   excludeIds: string[];
+  heardIds?: string[];
+  heardKeys?: string[];
+  timeOfDay?: TimeOfDayBucket;
+  timeOfDayPlays?: number;
+  rotationSlot?: number;
+  dailyDateKey?: string;
   totalPlays: number;
   profileHash: string;
 }
@@ -274,5 +284,12 @@ export interface DiscoverHomeResponse {
   trendingCharts: Playlist[];
   isColdStart: boolean;
   languages: string[];
+  topGenres?: string[];
+  selectedArtist?: string;
+  selectedGenre?: string;
+  recentArtists?: string[];
+  recentGenres?: string[];
+  timeOfDay?: TimeOfDayBucket;
+  dailyDateKey?: string;
   generatedAt: string;
 }

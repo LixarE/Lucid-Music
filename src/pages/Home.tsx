@@ -37,7 +37,13 @@ import { TasteStarterCard } from '@/components/TasteStarterCard';
 import { useScrollRestoration } from '@/hooks/useScrollRestoration';
 import { useTrackerStore } from '@/store/trackerStore';
 import { useLibraryStore } from '@/store/libraryStore';
-import { computeTasteProfile, getStarterArtists } from '@/lib/tasteProfile';
+import {
+  computeTasteProfile,
+  getLocalDateKey,
+  getRotationSlot,
+  getStarterArtists,
+  getTimeOfDayBucket,
+} from '@/lib/tasteProfile';
 import { decodeHtml } from '@/utils/text';
 import type {
   Album,
@@ -160,6 +166,10 @@ export function HomePage() {
   const [showTasteEditor, setShowTasteEditor] = useState(false);
   const [starterArtists, setStarterArtists] = useState<TasteArtistSeed[]>(() => getStarterArtists());
   const [isRefreshingMix, setIsRefreshingMix] = useState(false);
+  const [timeSlot, setTimeSlot] = useState(() => ({
+    key: `${getLocalDateKey()}:${getTimeOfDayBucket()}:${getRotationSlot()}`,
+    nowMs: Date.now(),
+  }));
   const scrollRef = useScrollRestoration('/home');
   const queryClient = useQueryClient();
 
@@ -169,10 +179,17 @@ export function HomePage() {
   const savedAlbums = useLibraryStore(s => s.savedAlbums);
 
   useEffect(() => {
-    const hour = new Date().getHours();
-    if (hour < 12) setGreeting('Good Morning');
-    else if (hour < 17) setGreeting('Good Afternoon');
-    else setGreeting('Good Evening');
+    const updateClock = () => {
+      const hour = new Date().getHours();
+      if (hour < 12) setGreeting('Good Morning');
+      else if (hour < 17) setGreeting('Good Afternoon');
+      else setGreeting('Good Evening');
+      const nextKey = `${getLocalDateKey()}:${getTimeOfDayBucket()}:${getRotationSlot()}`;
+      setTimeSlot(prev => (prev.key === nextKey ? prev : { key: nextKey, nowMs: Date.now() }));
+    };
+    updateClock();
+    const timer = window.setInterval(updateClock, 60 * 1000);
+    return () => window.clearInterval(timer);
   }, []);
 
   const { data: recentlyPlayed } = useQuery({
@@ -209,8 +226,9 @@ export function HomePage() {
         recentSongs: recentlyPlayed,
         searchHistory,
         starterArtists,
+        nowMs: timeSlot.nowMs,
       }),
-    [events, likedSongs, followedArtists, savedAlbums, recentlyPlayed, searchHistory, starterArtists]
+    [events, likedSongs, followedArtists, savedAlbums, recentlyPlayed, searchHistory, starterArtists, timeSlot.nowMs]
   );
 
   const languageKey = tasteProfile.topLanguages.join(',');
@@ -225,7 +243,7 @@ export function HomePage() {
     queryKey: ['discover-home', tasteProfile.profileHash],
     queryFn: () => fetchDiscoverHome(tasteProfile, false),
     placeholderData: () => getCachedDiscoverHome(tasteProfile.profileHash) ?? undefined,
-    staleTime: 30 * 60 * 1000,
+    staleTime: 4 * 60 * 60 * 1000,
     retry: (failureCount, err) => {
       if (isDiscoverRouteMissingError(err)) return false;
       return failureCount < 4;
@@ -243,7 +261,11 @@ export function HomePage() {
     if (isRefreshingMix) return;
     setIsRefreshingMix(true);
     try {
-      const fresh = await fetchDiscoverHome(tasteProfile, true);
+      const fresh = await fetchDiscoverHome(tasteProfile, true, {
+        rotationNonce: String(Date.now()),
+        lastArtist: discoverData?.selectedArtist,
+        lastGenre: discoverData?.selectedGenre,
+      });
       queryClient.setQueryData(['discover-home', tasteProfile.profileHash], fresh);
     } catch {
       // keep existing cached charts on transient failure
@@ -317,7 +339,11 @@ export function HomePage() {
               title="Made For You"
               subtitle={
                 tasteProfile.topArtists.length > 0
-                  ? `Shaped around ${tasteProfile.topArtists
+                  ? `${
+                      tasteProfile.timeOfDay
+                        ? `${tasteProfile.timeOfDay.charAt(0).toUpperCase()}${tasteProfile.timeOfDay.slice(1)} mix • `
+                        : ''
+                    }Shaped around ${tasteProfile.topArtists
                       .slice(0, 3)
                       .map(a => a.name)
                       .join(', ')}`
@@ -355,9 +381,9 @@ export function HomePage() {
               variants={container}
               initial="hidden"
               animate="show"
-              className="flex flex-row overflow-x-auto no-scrollbar sm:grid sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-4 pb-4 -mx-6 px-6 sm:mx-0 sm:px-0 sm:pb-0"
+              className="flex flex-row overflow-x-auto no-scrollbar sm:grid sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 pb-4 -mx-6 px-6 sm:mx-0 sm:px-0 sm:pb-0"
             >
-              {madeForYouCharts.slice(0, 6).map((chart: Playlist, i: number) => (
+              {madeForYouCharts.slice(0, 5).map((chart: Playlist, i: number) => (
                 <motion.div key={chart.id || i} variants={item} className="min-w-[85vw] sm:min-w-0">
                   <PlaylistCard
                     playlist={{
@@ -370,7 +396,7 @@ export function HomePage() {
               ))}
               {discoverLoading &&
                 madeForYouCharts.length === 0 &&
-                Array.from({ length: 4 }).map((_, i) => (
+                Array.from({ length: 5 }).map((_, i) => (
                   <div key={i} className="min-w-[85vw] sm:min-w-0">
                     <SkeletonCard />
                   </div>
