@@ -44,18 +44,23 @@ router.post('/home', async (req, res) => {
 });
 
 // GET /api/discover/chart/:id
-router.get('/chart/:id', (req, res) => {
-  const { id } = req.params;
-  if (!isValidId(id) || !CHART_ID_RE.test(id)) {
-    return res.status(400).json({ error: 'Invalid chart id' });
-  }
+router.get('/chart/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!isValidId(id) || !CHART_ID_RE.test(id)) {
+      return res.status(400).json({ error: 'Invalid chart id' });
+    }
 
-  const chart = getChartById(id);
-  if (!chart) {
-    return res.status(404).json({ error: 'Chart not found or expired' });
-  }
+    const chart = await getChartById(id);
+    if (!chart) {
+      return res.status(404).json({ error: 'Chart not found or expired' });
+    }
 
-  res.json(chart);
+    res.json(chart);
+  } catch (err) {
+    console.error('[Discover] chart error:', err.message);
+    res.status(500).json({ error: err.message });
+  }
 });
 
 module.exports = router;

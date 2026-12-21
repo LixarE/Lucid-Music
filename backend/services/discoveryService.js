@@ -353,26 +353,40 @@ function collectUniqueTracks(tracks, excludeSet, options = {}) {
   const { maxTracks = 25, maxPerArtist = 3, existingIds, existingKeys } = options;
   const seenIds = new Set(existingIds || []);
   const seenKeys = new Set(existingKeys || []);
+  const resultById = new Map();
+  const resultByKey = new Map();
   const artistCounts = new Map();
   const result = [];
 
   for (const track of tracks) {
     if (!track || !track.id || !track.title) continue;
-    if (excludeSet.has(track.id) || seenIds.has(track.id)) continue;
-
     const dedupKey = getTrackDedupKey(track);
+    const dur = Number(track.duration) > 0 ? Math.round(Number(track.duration)) : 0;
+
+    // If we already kept this track with missing duration, backfill duration from the duplicate candidate
+    const existing = resultById.get(track.id) || (dedupKey !== '::' ? resultByKey.get(dedupKey) : null);
+    if (existing) {
+      if (!(Number(existing.duration) > 0) && dur > 0) {
+        existing.duration = dur;
+      }
+      continue;
+    }
+
+    if (excludeSet.has(track.id) || seenIds.has(track.id)) continue;
     if (dedupKey !== '::' && seenKeys.has(dedupKey)) continue;
+    if (result.length >= maxTracks) continue;
 
     const artistKey = getPrimaryArtistKey(track);
     const currentArtistCount = artistCounts.get(artistKey) || 0;
     if (currentArtistCount >= maxPerArtist) continue;
 
-    seenIds.add(track.id);
+    const entry = dur !== track.duration ? { ...track, duration: dur } : track;
+    seenIds.add(entry.id);
     if (dedupKey !== '::') seenKeys.add(dedupKey);
     artistCounts.set(artistKey, currentArtistCount + 1);
-    result.push(track);
-
-    if (result.length >= maxTracks) break;
+    resultById.set(entry.id, entry);
+    if (dedupKey !== '::') resultByKey.set(dedupKey, entry);
+    result.push(entry);
   }
 
   return result;
@@ -1545,10 +1559,127 @@ async function generateDiscoverHome(
   };
 }
 
-function getChartById(id) {
+const durationCache = new Map();
+const DURATION_CACHE_MAX = 2000;
+
+function parseDurationValue(raw) {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.round(raw);
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return 0;
+    if (/^\d+$/.test(trimmed)) {
+      const sec = parseInt(trimmed, 10);
+      return Number.isFinite(sec) && sec > 0 ? sec : 0;
+    }
+    const parts = trimmed.split(':').map((p) => parseInt(p, 10));
+    if (parts.length >= 2 && parts.every((n) => Number.isFinite(n) && n >= 0)) {
+      return parts.reduce((acc, n) => acc * 60 + n, 0);
+    }
+    return 0;
+  }
+  if (raw && typeof raw === 'object') {
+    return parseDurationValue(raw.totalSeconds) || parseDurationValue(raw.seconds) || parseDurationValue(raw.text) || 0;
+  }
+  return 0;
+}
+
+function setDurationCache(id, seconds) {
+  if (!id || !(seconds > 0)) return;
+  if (durationCache.size >= DURATION_CACHE_MAX) {
+    const oldest = durationCache.keys().next().value;
+    if (oldest !== undefined) durationCache.delete(oldest);
+  }
+  durationCache.set(id, Math.round(seconds));
+}
+
+async function resolveMissingDuration(song, ytm) {
+  const cached = durationCache.get(song.id);
+  if (cached > 0) return cached;
+
+  let dur = 0;
+  if (song.id && YT_VIDEO_ID_RE.test(song.id)) {
+    try {
+      const info = await ytm.getSong(song.id);
+      dur = parseDurationValue(info?.duration);
+    } catch {
+      // fall through to search lookup
+    }
+  }
+
+  if (!(dur > 0) && song.title) {
+    try {
+      const query = `${cleanTrackTitle(song.title)} ${song.artist || ''}`.trim();
+      const results = await ytm.searchSongs(query);
+      const exact = (results || []).find((r) => r?.videoId === song.id && parseDurationValue(r?.duration) > 0);
+      const first = exact || (results || []).find((r) => parseDurationValue(r?.duration) > 0);
+      if (first) {
+        dur = parseDurationValue(first.duration);
+      }
+    } catch {
+      // leave as 0 if upstream fails
+    }
+  }
+
+  if (dur > 0) setDurationCache(song.id, dur);
+  return dur;
+}
+
+async function enrichTrackDurations(songs, ytmClient) {
+  if (!Array.isArray(songs) || songs.length === 0) return { songs: [], updated: false };
+
+  // Seed cache from any tracks that already have valid durations
+  for (const s of songs) {
+    const d = parseDurationValue(s?.duration);
+    if (s?.id && d > 0) setDurationCache(s.id, d);
+  }
+
+  const missingIndices = [];
+  for (let i = 0; i < songs.length; i++) {
+    const d = parseDurationValue(songs[i]?.duration);
+    if (songs[i]?.id && !(d > 0)) {
+      missingIndices.push(i);
+    }
+  }
+  if (missingIndices.length === 0) return { songs, updated: false };
+
+  const ytm = ytmClient || (await getYTMusic().catch(() => null));
+  if (!ytm) return { songs, updated: false };
+
+  const enriched = [...songs];
+  let updated = false;
+  const BATCH_SIZE = 6;
+  for (let start = 0; start < missingIndices.length; start += BATCH_SIZE) {
+    const slice = missingIndices.slice(start, start + BATCH_SIZE);
+    const settled = await Promise.allSettled(
+      slice.map((idx) => resolveMissingDuration(enriched[idx], ytm))
+    );
+    settled.forEach((res, offset) => {
+      if (res.status === 'fulfilled' && res.value > 0) {
+        const idx = slice[offset];
+        enriched[idx] = { ...enriched[idx], duration: res.value };
+        updated = true;
+      }
+    });
+  }
+
+  return { songs: enriched, updated };
+}
+
+async function getChartById(id) {
   if (!id || typeof id !== 'string') return null;
   const cached = getCacheEntry(chartCache, id, CHART_CACHE_TTL_MS);
   if (!cached) return null;
+
+  let songs = Array.isArray(cached.songs) ? cached.songs : [];
+  if (songs.some((s) => s?.id && !(Number(s.duration) > 0))) {
+    const result = await enrichTrackDurations(songs);
+    songs = result.songs;
+    if (result.updated) {
+      setCacheEntry(chartCache, id, { ...cached, songs }, CHART_CACHE_MAX);
+      persistDiscoverState();
+    }
+  }
+
   return {
     id: cached.id,
     name: cached.name || cached.title,
@@ -1558,8 +1689,8 @@ function getChartById(id) {
     coverArt: cached.coverArt || cached.image || '',
     image: cached.image || cached.coverArt || '',
     images: Array.isArray(cached.images) ? cached.images : [],
-    songCount: Array.isArray(cached.songs) ? cached.songs.length : Number(cached.songCount || 0),
-    songs: Array.isArray(cached.songs) ? cached.songs : [],
+    songCount: songs.length || Number(cached.songCount || 0),
+    songs,
     chartType: cached.chartType || 'dynamic',
     source: 'discover',
   };

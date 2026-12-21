@@ -55,6 +55,34 @@ function extractArtistsName(item) {
   return artists.map((a) => decodeHtml(a.name || '')).filter(Boolean).join(', ') || decodeHtml(fallbackArtist);
 }
 
+function parseDurationSeconds(raw) {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return Math.round(raw);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return 0;
+    if (/^\d+$/.test(trimmed)) {
+      const sec = parseInt(trimmed, 10);
+      return Number.isFinite(sec) && sec > 0 ? sec : 0;
+    }
+    const parts = trimmed.split(':').map((p) => parseInt(p, 10));
+    if (parts.length >= 2 && parts.every((n) => Number.isFinite(n) && n >= 0)) {
+      return parts.reduce((acc, n) => acc * 60 + n, 0);
+    }
+    return 0;
+  }
+  if (raw && typeof raw === 'object') {
+    return (
+      parseDurationSeconds(raw.totalSeconds) ||
+      parseDurationSeconds(raw.seconds) ||
+      parseDurationSeconds(raw.text) ||
+      0
+    );
+  }
+  return 0;
+}
+
 function transformSong(item) {
   if (!item) return null;
   const videoId = item.videoId || item.id || '';
@@ -73,7 +101,7 @@ function transformSong(item) {
     artist,
     album: decodeHtml(albumName),
     albumArt,
-    duration: item.duration?.totalSeconds || item.duration || 0,
+    duration: parseDurationSeconds(item.duration),
     type: 'music',
     albumId: item.album?.albumId || '',
     artistId: artists[0]?.artistId || item.artist?.artistId || '',
