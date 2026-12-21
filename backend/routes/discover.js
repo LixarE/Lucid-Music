@@ -22,6 +22,10 @@ router.post('/home', async (req, res) => {
     const recentGenres = Array.isArray(req.body?.recentGenres)
       ? req.body.recentGenres.filter((x) => typeof x === 'string' && x.trim()).slice(-2).map((x) => x.trim().slice(0, 64))
       : [];
+    const refreshDailyMix =
+      typeof req.body?.refreshDailyMix === 'boolean' ? req.body.refreshDailyMix : undefined;
+    const refreshNonDaily =
+      typeof req.body?.refreshNonDaily === 'boolean' ? req.body.refreshNonDaily : undefined;
     const payload = await generateDiscoverHome(profile, {
       forceRefresh,
       rotationNonce,
@@ -29,6 +33,8 @@ router.post('/home', async (req, res) => {
       lastGenre,
       recentArtists,
       recentGenres,
+      refreshDailyMix,
+      refreshNonDaily,
     });
     res.json(payload);
   } catch (err) {

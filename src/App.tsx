@@ -53,7 +53,9 @@ function AppContent() {
           useLibraryStore.getState().loadLibrary();
         });
 
-        queryClient.invalidateQueries();
+        queryClient.invalidateQueries({
+          predicate: q => q.queryKey[0] !== 'discover-home' && q.queryKey[0] !== 'discover-chart',
+        });
       } else {
         const { cleanupRealtimeSync } = await import('@/lib/librarySync');
         cleanupRealtimeSync();

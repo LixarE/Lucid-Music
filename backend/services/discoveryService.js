@@ -1,4 +1,7 @@
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const { DATA_DIR } = require('../database');
 const { decodeHtml, cleanTrackTitle } = require('../utils/html');
 const { stripProtoPollutionKeys } = require('../utils/security');
 const { getYT } = require('./ytStreamResolver');
@@ -22,7 +25,6 @@ const {
   getHomePayload: getJioSaavnHomePayload,
 } = require('./jiosaavnClient');
 
-const HOME_CACHE_MAX = 40;
 const HOME_CACHE_TTL_MS = 4 * 60 * 60 * 1000;
 const DAILY_MIX_CACHE_MAX = 40;
 const DAILY_MIX_TTL_MS = 24 * 60 * 60 * 1000;
@@ -30,6 +32,7 @@ const CHART_CACHE_MAX = 80;
 const CHART_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const ROTATION_HISTORY_MAX = 40;
 const ROTATION_COOLDOWN_COUNT = 2;
+const DISCOVER_STATE_FILE = path.join(DATA_DIR, 'discover_state.json');
 const VALID_TIME_OF_DAY = new Set(['morning', 'afternoon', 'evening', 'night']);
 const TIME_OF_DAY_LABELS = {
   morning: 'Morning',
@@ -40,10 +43,108 @@ const TIME_OF_DAY_LABELS = {
 
 const YT_VIDEO_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
 
-const homeCache = new Map();
 const dailyMixCache = new Map();
 const rotationHistoryCache = new Map();
 const chartCache = new Map();
+
+let activeScheduleState = {
+  dailyDateKey: '',
+  dailyMixChart: null,
+  nonDailyGeneratedAt: 0,
+  nonDailyCharts: [],
+  topGenres: [],
+  selectedArtist: '',
+  selectedGenre: '',
+  recentArtists: [],
+  recentGenres: [],
+  languages: [],
+  timeOfDay: 'evening',
+};
+
+function loadPersistedDiscoverState() {
+  try {
+    if (!fs.existsSync(DISCOVER_STATE_FILE)) return;
+    const raw = fs.readFileSync(DISCOVER_STATE_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return;
+
+    const now = Date.now();
+    if (parsed.activeScheduleState && typeof parsed.activeScheduleState === 'object') {
+      activeScheduleState = {
+        ...activeScheduleState,
+        ...parsed.activeScheduleState,
+        nonDailyCharts: Array.isArray(parsed.activeScheduleState.nonDailyCharts)
+          ? parsed.activeScheduleState.nonDailyCharts
+          : [],
+        topGenres: Array.isArray(parsed.activeScheduleState.topGenres)
+          ? parsed.activeScheduleState.topGenres
+          : [],
+        recentArtists: Array.isArray(parsed.activeScheduleState.recentArtists)
+          ? parsed.activeScheduleState.recentArtists.slice(-ROTATION_COOLDOWN_COUNT)
+          : [],
+        recentGenres: Array.isArray(parsed.activeScheduleState.recentGenres)
+          ? parsed.activeScheduleState.recentGenres.slice(-ROTATION_COOLDOWN_COUNT)
+          : [],
+        languages: Array.isArray(parsed.activeScheduleState.languages)
+          ? parsed.activeScheduleState.languages
+          : [],
+      };
+    }
+
+    if (Array.isArray(parsed.dailyMixEntries)) {
+      for (const [key, entry] of parsed.dailyMixEntries) {
+        if (entry && entry.data && now - (entry.ts || 0) <= DAILY_MIX_TTL_MS) {
+          dailyMixCache.set(key, entry);
+        }
+      }
+    }
+
+    if (Array.isArray(parsed.chartEntries)) {
+      for (const [key, entry] of parsed.chartEntries) {
+        if (entry && entry.data && now - (entry.ts || 0) <= CHART_CACHE_TTL_MS) {
+          chartCache.set(key, entry);
+        }
+      }
+    }
+
+    if (Array.isArray(parsed.rotationEntries)) {
+      for (const [key, entry] of parsed.rotationEntries) {
+        if (entry && entry.data && now - (entry.ts || 0) <= DAILY_MIX_TTL_MS) {
+          rotationHistoryCache.set(key, entry);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[Discover] Failed to load persisted state:', err.message);
+  }
+}
+
+function persistDiscoverState() {
+  try {
+    const now = Date.now();
+    const pruneEntries = (map, ttlMs, maxItems) => {
+      const entries = [];
+      for (const [k, v] of map.entries()) {
+        if (v && now - (v.ts || 0) <= ttlMs) {
+          entries.push([k, v]);
+        }
+      }
+      return entries.slice(-maxItems);
+    };
+
+    const payload = {
+      activeScheduleState,
+      dailyMixEntries: pruneEntries(dailyMixCache, DAILY_MIX_TTL_MS, 5),
+      chartEntries: pruneEntries(chartCache, CHART_CACHE_TTL_MS, 20),
+      rotationEntries: pruneEntries(rotationHistoryCache, DAILY_MIX_TTL_MS, 20),
+    };
+    fs.writeFileSync(DISCOVER_STATE_FILE, JSON.stringify(payload), 'utf8');
+  } catch (err) {
+    console.warn('[Discover] Failed to persist state:', err.message);
+  }
+}
+
+loadPersistedDiscoverState();
 
 function getCacheEntry(cache, key, ttlMs) {
   const entry = cache.get(key);
@@ -1215,6 +1316,8 @@ async function generateDiscoverHome(
     lastGenre = '',
     recentArtists = [],
     recentGenres = [],
+    refreshDailyMix,
+    refreshNonDaily,
   } = {}
 ) {
   const profile = sanitizeProfile(rawProfile);
@@ -1222,35 +1325,11 @@ async function generateDiscoverHome(
   const heardIdSet = new Set(profile.heardIds);
   const heardKeySet = new Set(profile.heardKeys);
   const todLabel = TIME_OF_DAY_LABELS[profile.timeOfDay] || 'Daily';
+  const now = Date.now();
   const nonceStr = typeof rotationNonce === 'string' || typeof rotationNonce === 'number'
     ? String(rotationNonce).slice(0, 64)
     : '';
-  const slotSeed = `${profile.dailyDateKey}:${profile.timeOfDay}:${profile.rotationSlot}:${forceRefresh ? (nonceStr || Date.now()) : 'slot'}`;
-
-  // Stable base taste signature (excludes timeOfDay/rotationSlot/nonce so Daily Mix stays fixed all day)
-  const baseTasteKey = computeHash({
-    topArtists: profile.topArtists.map((a) => a.id || a.name.toLowerCase()),
-    topLanguages: profile.topLanguages,
-    seedTracks: profile.seedTracks.map((s) => s.id || `${s.title}:${s.artist}`.toLowerCase()),
-    starterArtists: profile.starterArtists.map((a) => a.id || a.name.toLowerCase()),
-  });
-  const dailyMixCacheKey = `${baseTasteKey}:${profile.dailyDateKey}`;
-
-  const tasteHash = computeHash({
-    baseTasteKey,
-    dailyDateKey: profile.dailyDateKey,
-    timeOfDay: profile.timeOfDay,
-    rotationSlot: profile.rotationSlot,
-    ...(nonceStr ? { nonce: nonceStr } : {}),
-  });
-  const homeCacheKey = `${tasteHash}:${profile.topLanguages.join(',')}:${profile.totalPlays < 5 ? 'c' : 'p'}:${profile.excludeIds.length}:${profile.heardIds.length}`;
-
-  if (!forceRefresh) {
-    const cached = getCacheEntry(homeCache, homeCacheKey, HOME_CACHE_TTL_MS);
-    if (cached) return cached;
-  }
-
-  const [yt, ytm] = await Promise.all([getYT(), getYTMusic()]);
+  const slotSeed = `${profile.dailyDateKey}:${profile.timeOfDay}:${now}:${nonceStr || 'auto'}`;
 
   const isColdStart =
     profile.totalPlays < 5 &&
@@ -1259,15 +1338,54 @@ async function generateDiscoverHome(
     profile.topArtists.length === 0;
 
   if (isColdStart) {
-    const coldPayload = await generateColdStartHome(profile, excludeSet, yt);
-    setCacheEntry(homeCache, homeCacheKey, coldPayload, HOME_CACHE_MAX);
-    return coldPayload;
+    const [yt] = await Promise.all([getYT()]);
+    return generateColdStartHome(profile, excludeSet, yt);
   }
 
-  // Merge client-persisted & server-side cooldown histories (last 2 picks)
+  // Determine independently whether Daily Mix (once/day) and the other 4 playlists (every 4h or manual) need refresh
+  const hasDailyForToday =
+    activeScheduleState.dailyDateKey === profile.dailyDateKey &&
+    Boolean(activeScheduleState.dailyMixChart?.id) &&
+    Boolean(getCacheEntry(dailyMixCache, profile.dailyDateKey, DAILY_MIX_TTL_MS));
+  const shouldRefreshDaily = refreshDailyMix === true ? true : !hasDailyForToday;
+
+  const isNonDailyStillFresh =
+    activeScheduleState.nonDailyGeneratedAt > 0 &&
+    now - activeScheduleState.nonDailyGeneratedAt < HOME_CACHE_TTL_MS &&
+    Array.isArray(activeScheduleState.nonDailyCharts) &&
+    activeScheduleState.nonDailyCharts.length > 0;
+  const shouldRefreshNonDaily =
+    forceRefresh || refreshNonDaily === true || !isNonDailyStillFresh;
+
+  // Return persisted snapshot immediately when neither clock is due (zero upstream API calls, zero rotation!)
+  if (!shouldRefreshDaily && !shouldRefreshNonDaily) {
+    const cachedCharts = [
+      activeScheduleState.dailyMixChart,
+      ...activeScheduleState.nonDailyCharts,
+    ].filter(Boolean);
+    return {
+      madeForYouCharts: cachedCharts.slice(0, 5).map(toChartSummary),
+      trendingCharts: [],
+      isColdStart: false,
+      languages: activeScheduleState.languages.length > 0 ? activeScheduleState.languages : profile.topLanguages,
+      topGenres: activeScheduleState.topGenres,
+      selectedArtist: activeScheduleState.selectedArtist,
+      selectedGenre: activeScheduleState.selectedGenre,
+      recentArtists: activeScheduleState.recentArtists,
+      recentGenres: activeScheduleState.recentGenres,
+      timeOfDay: activeScheduleState.timeOfDay || profile.timeOfDay,
+      dailyDateKey: activeScheduleState.dailyDateKey,
+      nonDailyGeneratedAt: activeScheduleState.nonDailyGeneratedAt,
+      generatedAt: new Date(activeScheduleState.nonDailyGeneratedAt || now).toISOString(),
+    };
+  }
+
+  const [yt, ytm] = await Promise.all([getYT(), getYTMusic()]);
+
+  const baseTasteKey = 'global';
   const storedHistory = getCacheEntry(rotationHistoryCache, baseTasteKey, DAILY_MIX_TTL_MS) || {
-    recentArtists: [],
-    recentGenres: [],
+    recentArtists: activeScheduleState.recentArtists || [],
+    recentGenres: activeScheduleState.recentGenres || [],
   };
   const artistAvoidList = normalizeCooldownList([
     ...storedHistory.recentArtists,
@@ -1284,114 +1402,147 @@ async function generateDiscoverHome(
   const releaseArtists = mergeArtists(profile.releaseArtists, mergedArtists);
   const top5Artists = mergedArtists.slice(0, 5);
 
-  // Pick 1 artist from top 5 excluding the last 2 selected artists
-  const selectedArtist = seededPick(top5Artists, `${slotSeed}:artist`, {
-    avoidValues: artistAvoidList,
-    keyFn: (a) => a?.name || '',
+  const tasteHash = computeHash({
+    dailyDateKey: profile.dailyDateKey,
+    timeOfDay: profile.timeOfDay,
+    now,
+    ...(nonceStr ? { nonce: nonceStr } : {}),
   });
 
-  const [topGenres, jioHome] = await Promise.all([
-    resolveTopGenres(mergedArtists, {
-      seedTracks: profile.seedTracks,
-      topLanguages: profile.topLanguages,
-      limit: 5,
-    }).catch(() => []),
-    getJioSaavnHomePayload(profile.topLanguages).catch(() => ({
-      charts: [],
-      trending: [],
-    })),
-  ]);
-
-  // Pick 1 genre from top 5 excluding the last 2 selected genres
-  const selectedGenre = seededPick(topGenres, `${slotSeed}:genre`, {
-    avoidValues: genreAvoidList,
-    keyFn: (g) => g || '',
-  });
-
-  // Update cooldown history only when generating a fresh rotation (not on cache hit)
-  const nextRecentArtists = pushCooldownList(artistAvoidList, selectedArtist?.name || '');
-  const nextRecentGenres = pushCooldownList(genreAvoidList, selectedGenre || '');
-  setCacheEntry(
-    rotationHistoryCache,
-    baseTasteKey,
-    { recentArtists: nextRecentArtists, recentGenres: nextRecentGenres },
-    ROTATION_HISTORY_MAX
-  );
-
-  // Reuse today's Daily Mix if already generated (strictly once per day)
-  const cachedDailyMix = getCacheEntry(dailyMixCache, dailyMixCacheKey, DAILY_MIX_TTL_MS);
-  const dailyMixPromise = cachedDailyMix
-    ? Promise.resolve(cachedDailyMix)
-    : buildDailyMixChart(profile, excludeSet, dailyMixCacheKey.replace(/[^a-zA-Z0-9_-]/g, '_'), yt, ytm)
-        .then((chart) => {
-          if (chart) {
-            setCacheEntry(dailyMixCache, dailyMixCacheKey, chart, DAILY_MIX_CACHE_MAX);
-          }
-          return chart;
-        })
-        .catch((err) => {
-          console.warn('[Discover] Daily Mix error:', err.message);
-          return null;
-        });
-
-  // Build #1 Daily Mix (cached daily), #2 New Releases, #4 More Like {artist}, #5 More of {genre} in parallel
-  const [dailyRes, releasesRes, moreLikeRes, moreOfGenreRes] = await Promise.all([
-    dailyMixPromise,
-    buildNewReleasesChart(releaseArtists, excludeSet, tasteHash, ytm).catch((err) => {
-      console.warn('[Discover] New Releases error:', err.message);
+  // 1. Daily Mix: strictly once per local calendar day
+  let dailyChart = hasDailyForToday ? getCacheEntry(dailyMixCache, profile.dailyDateKey, DAILY_MIX_TTL_MS) : null;
+  let nextDailyDateKey = activeScheduleState.dailyDateKey;
+  if (shouldRefreshDaily || !dailyChart) {
+    const dailyKeyId = `day_${profile.dailyDateKey}`;
+    const generatedDaily = await buildDailyMixChart(profile, excludeSet, dailyKeyId, yt, ytm).catch((err) => {
+      console.warn('[Discover] Daily Mix error:', err.message);
       return null;
-    }),
-    buildMoreLikeArtistChart(selectedArtist, excludeSet, tasteHash, ytm, todLabel).catch((err) => {
-      console.warn('[Discover] More Like artist error:', err.message);
+    });
+    if (generatedDaily) {
+      dailyChart = generatedDaily;
+      nextDailyDateKey = profile.dailyDateKey;
+      setCacheEntry(dailyMixCache, profile.dailyDateKey, generatedDaily, DAILY_MIX_CACHE_MAX);
+      cacheDynamicCharts([generatedDaily]);
+    }
+  }
+
+  // 2. Non-daily 4 playlists: strictly on 4-hour interval or manual Refresh
+  let nextNonDailyCharts = activeScheduleState.nonDailyCharts;
+  let nextNonDailyGeneratedAt = activeScheduleState.nonDailyGeneratedAt;
+  let nextTopGenres = activeScheduleState.topGenres;
+  let nextSelectedArtist = activeScheduleState.selectedArtist;
+  let nextSelectedGenre = activeScheduleState.selectedGenre;
+  let nextRecentArtists = artistAvoidList;
+  let nextRecentGenres = genreAvoidList;
+  let trendingCharts = [];
+
+  if (shouldRefreshNonDaily) {
+    const selectedArtist = seededPick(top5Artists, `${slotSeed}:artist`, {
+      avoidValues: artistAvoidList,
+      keyFn: (a) => a?.name || '',
+    });
+
+    const [topGenres, jioHome] = await Promise.all([
+      resolveTopGenres(mergedArtists, {
+        seedTracks: profile.seedTracks,
+        topLanguages: profile.topLanguages,
+        limit: 5,
+      }).catch(() => []),
+      getJioSaavnHomePayload(profile.topLanguages).catch(() => ({
+        charts: [],
+        trending: [],
+      })),
+    ]);
+
+    const selectedGenre = seededPick(topGenres, `${slotSeed}:genre`, {
+      avoidValues: genreAvoidList,
+      keyFn: (g) => g || '',
+    });
+
+    nextRecentArtists = pushCooldownList(artistAvoidList, selectedArtist?.name || '');
+    nextRecentGenres = pushCooldownList(genreAvoidList, selectedGenre || '');
+    setCacheEntry(
+      rotationHistoryCache,
+      baseTasteKey,
+      { recentArtists: nextRecentArtists, recentGenres: nextRecentGenres },
+      ROTATION_HISTORY_MAX
+    );
+
+    const [releasesRes, moreLikeRes, moreOfGenreRes] = await Promise.all([
+      buildNewReleasesChart(releaseArtists, excludeSet, tasteHash, ytm).catch((err) => {
+        console.warn('[Discover] New Releases error:', err.message);
+        return null;
+      }),
+      buildMoreLikeArtistChart(selectedArtist, excludeSet, tasteHash, ytm, todLabel).catch((err) => {
+        console.warn('[Discover] More Like artist error:', err.message);
+        return null;
+      }),
+      buildMoreOfGenreChart(selectedGenre, profile.topLanguages, excludeSet, tasteHash, ytm, todLabel).catch((err) => {
+        console.warn('[Discover] More of genre error:', err.message);
+        return null;
+      }),
+    ]);
+
+    const newReleaseIds = new Set((releasesRes?.songs || []).map((s) => s.id));
+    const freshRes = await buildNewAndFreshUnheardChart(
+      profile,
+      mergedArtists,
+      topGenres,
+      excludeSet,
+      heardIdSet,
+      heardKeySet,
+      newReleaseIds,
+      tasteHash,
+      yt,
+      ytm
+    ).catch((err) => {
+      console.warn('[Discover] New & Fresh For You error:', err.message);
       return null;
-    }),
-    buildMoreOfGenreChart(selectedGenre, profile.topLanguages, excludeSet, tasteHash, ytm, todLabel).catch((err) => {
-      console.warn('[Discover] More of genre error:', err.message);
-      return null;
-    }),
-  ]);
+    });
 
-  // Build #3 New & Fresh For You strictly excluding heard tracks + tracks already in New Releases
-  const newReleaseIds = new Set((releasesRes?.songs || []).map((s) => s.id));
-  const freshRes = await buildNewAndFreshUnheardChart(
-    profile,
-    mergedArtists,
-    topGenres,
-    excludeSet,
-    heardIdSet,
-    heardKeySet,
-    newReleaseIds,
-    tasteHash,
-    yt,
-    ytm
-  ).catch((err) => {
-    console.warn('[Discover] New & Fresh For You error:', err.message);
-    return null;
-  });
+    const builtNonDaily = [releasesRes, freshRes, moreLikeRes, moreOfGenreRes].filter(Boolean);
+    if (builtNonDaily.length > 0) {
+      cacheDynamicCharts(builtNonDaily);
+      nextNonDailyCharts = builtNonDaily;
+      nextNonDailyGeneratedAt = now;
+      nextTopGenres = topGenres;
+      nextSelectedArtist = selectedArtist?.name || '';
+      nextSelectedGenre = selectedGenre || '';
+    }
+    trendingCharts = formatTrendingCharts(jioHome.charts);
+  }
 
-  // Exact 5-playlist order requested
-  const dynamicCharts = [dailyRes, releasesRes, freshRes, moreLikeRes, moreOfGenreRes].filter(Boolean);
+  activeScheduleState = {
+    dailyDateKey: nextDailyDateKey || profile.dailyDateKey,
+    dailyMixChart: dailyChart ? toChartSummary(dailyChart) : activeScheduleState.dailyMixChart,
+    nonDailyGeneratedAt: nextNonDailyGeneratedAt || now,
+    nonDailyCharts: (nextNonDailyCharts || []).map(toChartSummary),
+    topGenres: nextTopGenres,
+    selectedArtist: nextSelectedArtist,
+    selectedGenre: nextSelectedGenre,
+    recentArtists: nextRecentArtists,
+    recentGenres: nextRecentGenres,
+    languages: profile.topLanguages,
+    timeOfDay: profile.timeOfDay,
+  };
+  persistDiscoverState();
 
-  cacheDynamicCharts(dynamicCharts);
-
-  const trendingCharts = formatTrendingCharts(jioHome.charts);
-  const responsePayload = {
-    madeForYouCharts: dynamicCharts.slice(0, 5).map(toChartSummary),
+  const orderedCharts = [dailyChart, ...(nextNonDailyCharts || [])].filter(Boolean);
+  return {
+    madeForYouCharts: orderedCharts.slice(0, 5).map(toChartSummary),
     trendingCharts,
     isColdStart: false,
     languages: profile.topLanguages,
-    topGenres,
-    selectedArtist: selectedArtist?.name || '',
-    selectedGenre: selectedGenre || '',
+    topGenres: nextTopGenres,
+    selectedArtist: nextSelectedArtist,
+    selectedGenre: nextSelectedGenre,
     recentArtists: nextRecentArtists,
     recentGenres: nextRecentGenres,
     timeOfDay: profile.timeOfDay,
-    dailyDateKey: profile.dailyDateKey,
-    generatedAt: new Date().toISOString(),
+    dailyDateKey: activeScheduleState.dailyDateKey,
+    nonDailyGeneratedAt: activeScheduleState.nonDailyGeneratedAt,
+    generatedAt: new Date(activeScheduleState.nonDailyGeneratedAt || now).toISOString(),
   };
-
-  setCacheEntry(homeCache, homeCacheKey, responsePayload, HOME_CACHE_MAX);
-  return responsePayload;
 }
 
 function getChartById(id) {

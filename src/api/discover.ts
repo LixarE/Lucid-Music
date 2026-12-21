@@ -103,6 +103,10 @@ function sanitizeDiscoverHomeResponse(raw: DiscoverHomeResponse): DiscoverHomeRe
       : undefined,
     timeOfDay: raw.timeOfDay,
     dailyDateKey: typeof raw.dailyDateKey === 'string' ? raw.dailyDateKey : undefined,
+    nonDailyGeneratedAt:
+      typeof raw.nonDailyGeneratedAt === 'number' && Number.isFinite(raw.nonDailyGeneratedAt)
+        ? raw.nonDailyGeneratedAt
+        : undefined,
     generatedAt: typeof raw.generatedAt === 'string' ? raw.generatedAt : new Date().toISOString(),
   };
 }
@@ -159,7 +163,82 @@ function writeChartToCache(id: string, playlist: Playlist): void {
   safeWriteStorage(DISCOVER_CHARTS_CACHE_KEY, JSON.stringify(map));
 }
 
+const FOUR_HOURS_MS = 4 * 60 * 60 * 1000;
+const DISCOVER_SCHEDULE_KEY = 'lucid_discover_schedule_v2';
+
+export interface PersistedDiscoverSchedule {
+  data: DiscoverHomeResponse;
+  dailyDateKey: string;
+  nonDailyGeneratedAt: number;
+}
+
+function getTodayLocalDateKey(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function readDiscoverSchedule(): PersistedDiscoverSchedule | null {
+  const raw = safeReadStorage(DISCOVER_SCHEDULE_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<PersistedDiscoverSchedule>;
+    if (
+      parsed &&
+      parsed.data &&
+      Array.isArray(parsed.data.madeForYouCharts) &&
+      typeof parsed.dailyDateKey === 'string' &&
+      typeof parsed.nonDailyGeneratedAt === 'number'
+    ) {
+      return {
+        data: parsed.data,
+        dailyDateKey: parsed.dailyDateKey,
+        nonDailyGeneratedAt: parsed.nonDailyGeneratedAt,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeDiscoverSchedule(schedule: PersistedDiscoverSchedule): void {
+  safeWriteStorage(DISCOVER_SCHEDULE_KEY, JSON.stringify(schedule));
+}
+
+export function clearDiscoverSchedule(): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(DISCOVER_SCHEDULE_KEY);
+      localStorage.removeItem(DISCOVER_HOME_CACHE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+  inMemoryHomeCache = null;
+}
+
+export function getDiscoverRefreshNeed(todayKey: string = getTodayLocalDateKey()): {
+  needsDaily: boolean;
+  needsNonDaily: boolean;
+  schedule: PersistedDiscoverSchedule | null;
+} {
+  const schedule = readDiscoverSchedule();
+  if (!schedule || schedule.data.isColdStart || schedule.data.madeForYouCharts.length === 0) {
+    return { needsDaily: true, needsNonDaily: true, schedule };
+  }
+  const needsDaily = schedule.dailyDateKey !== todayKey;
+  const needsNonDaily = Date.now() - schedule.nonDailyGeneratedAt >= FOUR_HOURS_MS;
+  return { needsDaily, needsNonDaily, schedule };
+}
+
 export function getCachedDiscoverHome(profileHash?: string): DiscoverHomeResponse | null {
+  const schedule = readDiscoverSchedule();
+  if (schedule?.data && schedule.data.madeForYouCharts.length > 0) {
+    return schedule.data;
+  }
   if (!profileHash) return null;
   if (inMemoryHomeCache?.hash === profileHash) {
     return inMemoryHomeCache.data;
@@ -187,11 +266,24 @@ export async function fetchDiscoverHome(
   forceRefresh = false,
   options: DiscoverHomeRequestOptions = {}
 ): Promise<DiscoverHomeResponse> {
+  const todayKey = profile.dailyDateKey || getTodayLocalDateKey();
+  const { needsDaily, needsNonDaily, schedule } = getDiscoverRefreshNeed(todayKey);
+
+  // Never hit the network on browser reload / tab switch if both clocks are still fresh
+  if (!forceRefresh && schedule && !needsDaily && !needsNonDaily) {
+    return schedule.data;
+  }
+
+  const requestDaily = needsDaily;
+  const requestNonDaily = forceRefresh || needsNonDaily;
   const history = readRotationHistory();
+
   try {
     const { data } = await apiClient.post<DiscoverHomeResponse>('/discover/home', {
       profile,
       forceRefresh,
+      refreshDailyMix: requestDaily,
+      refreshNonDaily: requestNonDaily,
       recentArtists: history.recentArtists,
       recentGenres: history.recentGenres,
       ...(options.rotationNonce ? { rotationNonce: options.rotationNonce } : {}),
@@ -205,10 +297,30 @@ export async function fetchDiscoverHome(
         recentGenres: sanitized.recentGenres || history.recentGenres,
       });
     }
+
+    const nextDailyDateKey = sanitized.dailyDateKey || todayKey;
+    const nextNonDailyGeneratedAt = requestNonDaily
+      ? sanitized.nonDailyGeneratedAt || Date.now()
+      : schedule?.nonDailyGeneratedAt || sanitized.nonDailyGeneratedAt || Date.now();
+
+    if (!sanitized.isColdStart && sanitized.madeForYouCharts.length > 0) {
+      writeDiscoverSchedule({
+        data: {
+          ...sanitized,
+          dailyDateKey: nextDailyDateKey,
+          nonDailyGeneratedAt: nextNonDailyGeneratedAt,
+        },
+        dailyDateKey: nextDailyDateKey,
+        nonDailyGeneratedAt: nextNonDailyGeneratedAt,
+      });
+    }
     writeHomeCache({ hash: profile.profileHash, data: sanitized });
     return sanitized;
   } catch (err) {
     if (!forceRefresh && !isDiscoverRouteMissingError(err)) {
+      if (schedule?.data) {
+        return schedule.data;
+      }
       const cached = getCachedDiscoverHome(profile.profileHash);
       if (cached) {
         return cached;

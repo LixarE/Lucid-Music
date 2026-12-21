@@ -17,8 +17,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { clsx } from 'clsx';
 import { getHomeData } from '@/api/jiosaavn';
 import {
+  clearDiscoverSchedule,
   fetchDiscoverHome,
   getCachedDiscoverHome,
+  getDiscoverRefreshNeed,
   isDiscoverRouteMissingError,
 } from '@/api/discover';
 import {
@@ -174,9 +176,11 @@ export function HomePage() {
   const queryClient = useQueryClient();
 
   const events = useTrackerStore(s => s.events);
+  const trackerLoading = useTrackerStore(s => s.isLoading);
   const likedSongs = useLibraryStore(s => s.likedSongs);
   const followedArtists = useLibraryStore(s => s.followedArtists);
   const savedAlbums = useLibraryStore(s => s.savedAlbums);
+  const isLibraryLoaded = useLibraryStore(s => s.isLoaded);
 
   useEffect(() => {
     const updateClock = () => {
@@ -192,7 +196,7 @@ export function HomePage() {
     return () => window.clearInterval(timer);
   }, []);
 
-  const { data: recentlyPlayed } = useQuery({
+  const { data: recentlyPlayed, isLoading: recentLoading } = useQuery({
     queryKey: ['recent', 12],
     queryFn: () => getRecentlyPlayed(12),
     staleTime: 60 * 1000,
@@ -233,6 +237,10 @@ export function HomePage() {
 
   const languageKey = tasteProfile.topLanguages.join(',');
 
+  const initialCachedDiscover = useMemo(() => getCachedDiscoverHome(), []);
+  const hasPersistedDiscover = Boolean(initialCachedDiscover?.madeForYouCharts?.length);
+  const isProfileHydrated = !trackerLoading && isLibraryLoaded && !recentLoading;
+
   const {
     data: discoverData,
     isLoading: discoverLoading,
@@ -240,16 +248,35 @@ export function HomePage() {
     error: discoverQueryError,
     refetch: refetchDiscover,
   } = useQuery({
-    queryKey: ['discover-home', tasteProfile.profileHash],
+    queryKey: ['discover-home'],
     queryFn: () => fetchDiscoverHome(tasteProfile, false),
-    placeholderData: () => getCachedDiscoverHome(tasteProfile.profileHash) ?? undefined,
-    staleTime: 4 * 60 * 60 * 1000,
+    initialData: initialCachedDiscover ?? undefined,
+    enabled: hasPersistedDiscover || isProfileHydrated,
+    staleTime: Infinity,
+    gcTime: Infinity,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     retry: (failureCount, err) => {
       if (isDiscoverRouteMissingError(err)) return false;
       return failureCount < 4;
     },
     retryDelay: attemptIndex => Math.min(1000 * 2 ** attemptIndex, 5000),
   });
+
+  // Automatically trigger refresh strictly when Daily Mix day rolls over or 4 hours elapse
+  useEffect(() => {
+    const checkDue = () => {
+      if (!isProfileHydrated) return;
+      const { needsDaily, needsNonDaily, schedule } = getDiscoverRefreshNeed(getLocalDateKey());
+      if (schedule && (needsDaily || needsNonDaily)) {
+        refetchDiscover();
+      }
+    };
+    checkDue();
+    const timer = window.setInterval(checkDue, 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [isProfileHydrated, refetchDiscover, timeSlot.key]);
 
   const { data: homeData, isLoading: homeLoading } = useQuery({
     queryKey: ['home', languageKey],
@@ -266,7 +293,7 @@ export function HomePage() {
         lastArtist: discoverData?.selectedArtist,
         lastGenre: discoverData?.selectedGenre,
       });
-      queryClient.setQueryData(['discover-home', tasteProfile.profileHash], fresh);
+      queryClient.setQueryData(['discover-home'], fresh);
     } catch {
       // keep existing cached charts on transient failure
     } finally {
@@ -274,10 +301,29 @@ export function HomePage() {
     }
   };
 
-  const handleStarterSaved = () => {
-    setStarterArtists(getStarterArtists());
+  const handleStarterSaved = async () => {
+    const updatedStarters = getStarterArtists();
+    setStarterArtists(updatedStarters);
     setShowTasteEditor(false);
-    queryClient.invalidateQueries({ queryKey: ['discover-home'] });
+    clearDiscoverSchedule();
+    const updatedProfile = computeTasteProfile({
+      events,
+      likedSongs,
+      followedArtists,
+      savedAlbums,
+      recentSongs: recentlyPlayed,
+      searchHistory,
+      starterArtists: updatedStarters,
+      nowMs: Date.now(),
+    });
+    try {
+      const fresh = await fetchDiscoverHome(updatedProfile, true, {
+        rotationNonce: String(Date.now()),
+      });
+      queryClient.setQueryData(['discover-home'], fresh);
+    } catch {
+      queryClient.invalidateQueries({ queryKey: ['discover-home'] });
+    }
   };
 
   const madeForYouCharts: Playlist[] = discoverData?.madeForYouCharts || [];

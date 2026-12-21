@@ -291,5 +291,6 @@ export interface DiscoverHomeResponse {
   recentGenres?: string[];
   timeOfDay?: TimeOfDayBucket;
   dailyDateKey?: string;
+  nonDailyGeneratedAt?: number;
   generatedAt: string;
 }
