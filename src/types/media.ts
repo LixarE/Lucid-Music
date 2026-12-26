@@ -49,6 +49,7 @@ export interface Album {
   songs?: Song[];
   source?: MediaSource | string;
   type?: string;
+  chartType?: 'dynamic' | 'editorial';
   _route?: string;
 }
 
@@ -85,6 +86,7 @@ export interface Playlist {
   songs?: Song[];
   source?: MediaSource | string;
   type?: string;
+  chartType?: 'dynamic' | 'editorial';
   _route?: string;
 }
 
@@ -192,6 +194,7 @@ export interface RawPlaylistInput {
   songs?: RawSongInput[];
   source?: MediaSource | string;
   type?: string;
+  chartType?: 'dynamic' | 'editorial';
   _route?: string;
 }
 
@@ -237,4 +240,57 @@ export interface YTMusicSearchResult {
   albums: Album[];
   artists: Artist[];
   playlists: Playlist[];
+}
+
+export interface TasteArtistSeed {
+  id: string;
+  name: string;
+  source: MediaSource | string;
+  score?: number;
+  image?: string;
+  language?: string;
+}
+
+export interface TasteTrackSeed {
+  id: string;
+  title: string;
+  artist: string;
+  source: MediaSource | string;
+  language?: string;
+}
+
+export type TimeOfDayBucket = 'morning' | 'afternoon' | 'evening' | 'night';
+
+export interface TasteProfile {
+  topArtists: Array<TasteArtistSeed & { score: number }>;
+  midArtists?: TasteArtistSeed[];
+  releaseArtists?: TasteArtistSeed[];
+  topLanguages: string[];
+  seedTracks: TasteTrackSeed[];
+  starterArtists: TasteArtistSeed[];
+  excludeIds: string[];
+  heardIds?: string[];
+  heardKeys?: string[];
+  timeOfDay?: TimeOfDayBucket;
+  timeOfDayPlays?: number;
+  rotationSlot?: number;
+  dailyDateKey?: string;
+  totalPlays: number;
+  profileHash: string;
+}
+
+export interface DiscoverHomeResponse {
+  madeForYouCharts: Playlist[];
+  trendingCharts: Playlist[];
+  isColdStart: boolean;
+  languages: string[];
+  topGenres?: string[];
+  selectedArtist?: string;
+  selectedGenre?: string;
+  recentArtists?: string[];
+  recentGenres?: string[];
+  timeOfDay?: TimeOfDayBucket;
+  dailyDateKey?: string;
+  nonDailyGeneratedAt?: number;
+  generatedAt: string;
 }

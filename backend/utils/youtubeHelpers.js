@@ -70,8 +70,37 @@ function parseVideoItem(v, fallbackArtist = '') {
 
   let duration = v.duration?.seconds || 0;
   if (!duration) {
-    const badgeText = v.content_image?.overlays?.[0]?.badges?.[0]?.text;
+    const badgeText =
+      v.content_image?.overlays?.[0]?.badges?.[0]?.text ||
+      v.thumbnail_overlays?.[0]?.text?.text ||
+      v.overlay?.badges?.[0]?.text;
     if (badgeText) duration = parseDuration(badgeText);
+  }
+  if (!duration && Array.isArray(v.content_image?.overlays)) {
+    for (const ov of v.content_image.overlays) {
+      for (const b of ov?.badges || []) {
+        const parsedDur = parseDuration(b?.text);
+        if (parsedDur > 0) {
+          duration = parsedDur;
+          break;
+        }
+      }
+      if (duration > 0) break;
+    }
+  }
+
+  let published = v.published?.text || (typeof v.published === 'string' ? v.published : '') || '';
+  if (!published && Array.isArray(v.metadata?.metadata?.metadata_rows)) {
+    for (const row of v.metadata.metadata.metadata_rows) {
+      for (const part of row?.metadata_parts || []) {
+        const text = part?.text?.text || part?.text?.toString() || '';
+        if (/\bago\b|streamed|premiered/i.test(text)) {
+          published = text.trim();
+          break;
+        }
+      }
+      if (published) break;
+    }
   }
 
   const viewCount = v.views?.text || v.short_view_count?.text || v.view_count?.text || '';
@@ -96,6 +125,7 @@ function parseVideoItem(v, fallbackArtist = '') {
     albumArt: thumbnail,
     duration,
     viewCount,
+    ...(published ? { published } : {}),
     type: 'video',
   };
 }

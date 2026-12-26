@@ -67,7 +67,7 @@ function startBackend() {
     stdio: 'inherit',
     env: {
       ...process.env,
-      PORT: '3001',
+      PORT: '3004',
       ELECTRON_RUN_AS_NODE: '1' 
     }
   });

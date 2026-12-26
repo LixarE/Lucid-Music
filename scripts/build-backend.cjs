@@ -51,9 +51,11 @@ code = code.replace(/_emojiRegex = `\^\(\\\\p\{Extended_Pictographic\}\|\\\\p\{E
 code = code.replace(/emoji: RegExp\("\^\(\\\\p\{Extended_Pictographic\}\|\\\\p\{Emoji_Component\}\)\+\$", "u"\)/g, () => 'emoji: RegExp("^([\\\\u{1F300}-\\\\u{1F9FF}\\\\u{2600}-\\\\u{26FF}]+)$", "u")');
 
 // 6. Generic safeguard for any remaining \p{...} or \P{...}
+// Strip surrounding class nesting safely if matched inside `[...]` so we never emit `[[a-zA-Z0-9_]]`
 const remainingICU = [...code.matchAll(/(\\[pP]\{[^}]+\})/g)];
 if (remainingICU.length > 0) {
   console.warn(`Found ${remainingICU.length} additional ICU regex occurrences, neutralizing for Android:`, remainingICU.map(m => m[0]));
+  code = code.replace(/\[([^\]]*)\\[pP]\{[^}]+\}([^\]]*)\]/g, (_, before, after) => `[${before}a-zA-Z0-9_${after}]`);
   code = code.replace(/\\p\{[^}]+\}/g, () => '[a-zA-Z0-9_]');
   code = code.replace(/\\P\{[^}]+\}/g, () => '[^a-zA-Z0-9_]');
 }
@@ -66,6 +68,7 @@ if (finalCheck.length === 0) {
 }
 
 fs.writeFileSync(bundlePath, code);
+execSync(`node -c "${bundlePath}"`, { stdio: 'inherit' });
 
 console.log('Writing package.json in dist/nodejs...');
 fs.writeFileSync(path.join(outDir, 'package.json'), JSON.stringify({ main: 'index.js' }));

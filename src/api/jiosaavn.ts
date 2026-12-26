@@ -224,14 +224,27 @@ export const getArtist = async (id: string): Promise<Artist> => {
 };
 
 // Homepage data
-export const getHomeData = async (): Promise<HomeDataResponse> => {
+function normalizeLanguageParams(languages?: unknown): { languages: string } | undefined {
+  if (!Array.isArray(languages)) return undefined;
+  const cleaned = languages
+    .filter((l): l is string => typeof l === 'string')
+    .map(l => l.trim().toLowerCase())
+    .filter(Boolean);
+  return cleaned.length ? { languages: cleaned.join(',') } : undefined;
+}
+
+export function getHomeData(languages?: string[]): Promise<HomeDataResponse>;
+export function getHomeData(ctx: unknown): Promise<HomeDataResponse>;
+export async function getHomeData(languages?: string[] | unknown): Promise<HomeDataResponse> {
   const { data } = await apiClient.get<{
     trending?: RawSongInput[];
     playlists?: RawPlaylistInput[];
     albums?: RawAlbumInput[];
     charts?: RawPlaylistInput[];
     modules?: HomeDataResponse['modules'];
-  }>('/jiosaavn/home');
+  }>('/jiosaavn/home', {
+    params: normalizeLanguageParams(languages),
+  });
   return {
     trending: (data.trending || []).map(sanitizeSong),
     playlists: (data.playlists || []).map(sanitizePlaylist),
@@ -239,13 +252,17 @@ export const getHomeData = async (): Promise<HomeDataResponse> => {
     charts: (data.charts || []).map(sanitizePlaylist),
     modules: data.modules,
   };
-};
+}
 
 // Trending
-export const getTrending = async (): Promise<Song[]> => {
-  const { data } = await apiClient.get<RawSongInput[]>('/jiosaavn/trending');
+export function getTrending(languages?: string[]): Promise<Song[]>;
+export function getTrending(ctx: unknown): Promise<Song[]>;
+export async function getTrending(languages?: string[] | unknown): Promise<Song[]> {
+  const { data } = await apiClient.get<RawSongInput[]>('/jiosaavn/trending', {
+    params: normalizeLanguageParams(languages),
+  });
   return (data || []).map(sanitizeSong);
-};
+}
 
 // Playlist
 export const getPlaylist = async (id: string): Promise<Playlist> => {

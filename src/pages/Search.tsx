@@ -1,11 +1,13 @@
 import React, { useState, useCallback, useRef } from 'react';
+import axios from 'axios';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, X, Music, Disc, Users, ListMusic, Tv2, Clock, Music2 } from 'lucide-react';
+import { Search, X, Music, Disc, Users, ListMusic, Tv2, Clock, Music2, AlertCircle, RefreshCw } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { searchAll, searchSongs, searchAlbums, searchArtists } from '@/api/jiosaavn';
-import { searchYouTube, searchYouTubeMusic, type YouTubeChannelSummary, type YouTubePlaylistSummary } from '@/api/youtube';
+import { searchYouTube, type YouTubeChannelSummary, type YouTubePlaylistSummary } from '@/api/youtube';
 import { searchYTMusic, type YTMusicSearchResult } from '@/api/ytmusic';
 import { addToHistory, getSearchHistory, clearHistory } from '@/api/library';
+import { addYouTubeSearchTopic } from '@/lib/ytVideoProfile';
 import { SongCard, AlbumCard, ArtistCard, SkeletonCard, PlaylistCard } from '@/components/Cards';
 import { clsx } from 'clsx';
 import { useDebounce } from '@/hooks/useDebounce';
@@ -22,7 +24,6 @@ interface CombinedSearchResults {
     videos: Song[];
     channels: YouTubeChannelSummary[];
     playlists: YouTubePlaylistSummary[];
-    musicSongs: Song[];
   };
   ytmusic?: YTMusicSearchResult;
 }
@@ -58,15 +59,20 @@ export function SearchPage() {
   const debouncedQuery = useDebounce(query, 280);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const { data: results, isLoading } = useQuery({
+  const {
+    data: results,
+    isLoading,
+    isError: searchIsError,
+    error: searchError,
+    refetch: refetchSearch,
+  } = useQuery({
     queryKey: ['search', debouncedQuery, filter],
     queryFn: async (): Promise<CombinedSearchResults | null> => {
       if (!debouncedQuery) return null;
       if (filter === 'all') {
-        const [allRes, yt, ytMusic, ytmusicRes] = await Promise.all([
+        const [allRes, yt, ytmusicRes] = await Promise.all([
           searchAll(debouncedQuery).catch(() => ({ songs: [], albums: [], artists: [], playlists: [] })),
           searchYouTube(debouncedQuery).catch(() => ({ videos: [], channels: [], playlists: [] })),
-          searchYouTubeMusic(debouncedQuery).catch(() => ({ songs: [] })),
           searchYTMusic(debouncedQuery, 'all').catch(() => ({ songs: [], albums: [], artists: [], playlists: [] })),
         ]);
         return {
@@ -76,7 +82,7 @@ export function SearchPage() {
           albums: [...(allRes.albums || []), ...(ytmusicRes.albums || [])],
           artists: [...(allRes.artists || []), ...(ytmusicRes.artists || [])],
           playlists: [...(allRes.playlists || []), ...(ytmusicRes.playlists || [])],
-          youtube: { ...yt, musicSongs: ytMusic.songs },
+          youtube: yt,
           ytmusic: ytmusicRes,
         };
       }
@@ -88,11 +94,11 @@ export function SearchPage() {
         };
       }
       if (filter === 'youtube') {
-        const [yt, ytMusic] = await Promise.all([
-          searchYouTube(debouncedQuery).catch(() => ({ videos: [], channels: [], playlists: [] })),
-          searchYouTubeMusic(debouncedQuery).catch(() => ({ songs: [] })),
-        ]);
-        return { youtube: { ...yt, musicSongs: ytMusic.songs } };
+        const yt = await searchYouTube(debouncedQuery);
+        if (debouncedQuery.trim().length >= 3 && (yt.videos?.length || yt.channels?.length)) {
+          addYouTubeSearchTopic(debouncedQuery.trim());
+        }
+        return { youtube: yt };
       }
       if (filter === 'songs') {
         const [saavn, ytm] = await Promise.all([
@@ -130,6 +136,12 @@ export function SearchPage() {
     },
     enabled: !!debouncedQuery,
     staleTime: 5 * 60 * 1000,
+    retry: (failureCount, err) => {
+      if (axios.isAxiosError(err) && (err.response?.status === 429 || err.response?.status === 403)) {
+        return false;
+      }
+      return failureCount < 1;
+    },
   });
 
   const { data: history, refetch: refetchHistory } = useQuery({
@@ -138,9 +150,17 @@ export function SearchPage() {
     enabled: !debouncedQuery,
   });
 
-  const handleSearch = useCallback(async (q: string) => {
-    if (q.trim()) await addToHistory(q.trim());
-  }, []);
+  const handleSearch = useCallback(
+    async (q: string) => {
+      const trimmed = q.trim();
+      if (!trimmed) return;
+      if (filter === 'youtube') {
+        addYouTubeSearchTopic(trimmed);
+      }
+      await addToHistory(trimmed);
+    },
+    [filter]
+  );
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && query.trim()) handleSearch(query);
@@ -233,6 +253,33 @@ export function SearchPage() {
         {isLoading && (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
             {Array.from({ length: 8 }).map((_, i) => <SkeletonCard key={i} />)}
+          </div>
+        )}
+
+        {/* Search Error */}
+        {searchIsError && !isLoading && (
+          <div className="rounded-2xl bg-white/[0.03] border border-white/10 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 my-4">
+            <div className="flex items-start gap-3">
+              <AlertCircle size={18} className="text-amber-400 flex-shrink-0 mt-0.5" />
+              <div>
+                <p className="text-sm font-medium text-white">
+                  {filter === 'youtube' ? 'YouTube search is currently unavailable' : 'Search failed'}
+                </p>
+                <p className="text-xs text-white/60 mt-1">
+                  {axios.isAxiosError(searchError) && searchError.response?.data?.error
+                    ? String(searchError.response.data.error)
+                    : 'Please check your connection or try again in a moment.'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => refetchSearch()}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-brand-500/20 border border-brand-500/40 text-xs font-semibold text-brand-300 hover:bg-brand-500/30 transition-colors flex-shrink-0 cursor-pointer"
+            >
+              <RefreshCw size={13} aria-hidden="true" />
+              Retry
+            </button>
           </div>
         )}
 
@@ -365,16 +412,13 @@ export function SearchPage() {
                     YouTube Results
                   </h2>
 
-                  {/* YouTube Music Songs */}
-                  {results.youtube.musicSongs?.length > 0 && (
+                  {/* YouTube Videos */}
+                  {results.youtube.videos?.length > 0 && (
                     <div>
-                      <h3 className="text-base font-semibold text-white/80 mb-3 flex items-center gap-1.5">
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-500/15 text-red-400 text-xs font-bold tracking-wide">▶ Music</span>
-                        Songs
-                      </h3>
+                      <h3 className="text-base font-semibold text-white/80 mb-3">Videos</h3>
                       <div className="space-y-1">
-                        {results.youtube.musicSongs.map((song: Song, idx: number) => (
-                          <SongCard key={`ytm-${song.id}-${idx}`} song={song} queue={results.youtube?.musicSongs} index={idx + 1} showIndex compact />
+                        {results.youtube.videos.map((video: Song, idx: number) => (
+                          <SongCard key={video.id} song={video} queue={results.youtube?.videos} index={idx + 1} showIndex compact />
                         ))}
                       </div>
                     </div>
@@ -399,18 +443,6 @@ export function SearchPage() {
                       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
                         {results.youtube.playlists.map((playlist: YouTubePlaylistSummary) => (
                           <PlaylistCard key={playlist.id} playlist={playlist} />
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* YouTube Videos */}
-                  {results.youtube.videos?.length > 0 && (
-                    <div>
-                      <h3 className="text-base font-semibold text-white/80 mb-3">Videos</h3>
-                      <div className="space-y-1">
-                        {results.youtube.videos.map((video: Song, idx: number) => (
-                          <SongCard key={video.id} song={video} queue={results.youtube?.videos} index={idx + 1} showIndex compact />
                         ))}
                       </div>
                     </div>

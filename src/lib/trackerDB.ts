@@ -8,6 +8,8 @@ export interface PlayEvent {
   albumArt?: string;
   timestamp: number; // unix ms
   listenDuration: number; // seconds
+  trackDuration?: number; // seconds
+  language?: string;
   source?: string; // e.g., 'youtube', 'jiosaavn'
   sessionId?: string; // unique per single playback session so mid-song flushes never double-count plays
 }

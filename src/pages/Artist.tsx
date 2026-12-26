@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { getArtist } from '@/api/jiosaavn';
+import { addArtistOrChannelToRecent } from '@/api/library';
 import { SongCard, SkeletonCard, AlbumCard } from '@/components/Cards';
 import { FALLBACK_ART } from '@/components/ArtworkImage';
 import { ArrowLeft, Play, Users, Heart } from 'lucide-react';
@@ -26,6 +27,18 @@ export function ArtistPage() {
     queryFn: () => getArtist(id!),
     enabled: !!id,
   });
+
+  useEffect(() => {
+    if (artist?.name && (artist.id || id)) {
+      addArtistOrChannelToRecent({
+        id: String(artist.id || id),
+        name: artist.name,
+        image: artist.image || '',
+        type: 'artist',
+        source: 'jiosaavn',
+      });
+    }
+  }, [artist?.id, artist?.name, artist?.image, id]);
 
   const handlePlayAll = () => {
     if (artist?.topSongs && artist.topSongs.length > 0) {

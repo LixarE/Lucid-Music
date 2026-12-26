@@ -21,6 +21,13 @@ const {
   parseSearchResults,
   fetchChannelPayload,
 } = require('../utils/youtubeHelpers');
+const { generateYouTubeRecommendations } = require('../services/ytRecommendationService');
+const {
+  getCachedSearch,
+  setCachedSearch,
+  noteUserSearch,
+  noteRateLimit,
+} = require('../services/ytRateLimiter');
 const {
   YOUTUBE_MEDIA_DOMAINS,
   validateUpstreamUrl,
@@ -42,11 +49,19 @@ router.get('/search', async (req, res) => {
     const { q, limit = 20 } = req.query;
     if (!q) return res.status(400).json({ error: 'Query required' });
 
+    const maxVideos = Math.max(1, Number(limit) || 20);
+    const cached = getCachedSearch(q, maxVideos);
+    if (cached) {
+      return res.json(cached);
+    }
+
+    noteUserSearch();
     const youtube = await getYT();
     const r = await youtube.search(q);
     const { videos, channels, playlists } = parseSearchResults(r.results || []);
 
-    if (channels.length === 0) {
+    // Only issue a secondary channel search when primary search returned nothing at all
+    if (channels.length === 0 && videos.length === 0) {
       try {
         const chSearch = await youtube.search(q, { type: 'channel' });
         for (const ch of (chSearch.results || []).slice(0, 5)) {
@@ -56,20 +71,35 @@ router.get('/search', async (req, res) => {
           }
         }
       } catch (err) {
-        console.warn('[YouTube] Channel search fallback failed:', err.message);
+        const chMsg = String(err?.message || '');
+        if (/\b(403|429)\b/.test(chMsg)) {
+          noteRateLimit();
+        }
+        console.warn('[YouTube] Channel search fallback failed:', chMsg);
       }
     }
 
-    res.json({
+    const payload = {
       results: {
-        videos: videos.slice(0, Math.max(1, Number(limit) || 20)),
+        videos: videos.slice(0, maxVideos),
         channels: channels.slice(0, 10),
         playlists: playlists.slice(0, 10),
       },
-    });
+    };
+    setCachedSearch(q, maxVideos, payload);
+    res.json(payload);
   } catch (err) {
-    console.error('YouTube search error:', err.message);
-    res.status(500).json({ error: err.message });
+    const msg = String(err?.message || '');
+    const isRateLimited = /\b(403|429)\b/.test(msg);
+    console.error('YouTube search error:', msg);
+    if (isRateLimited) {
+      noteRateLimit();
+      return res.status(429).json({
+        error: 'YouTube temporarily blocked search requests from this network (rate limit / automated-query check). Please wait a while and try again.',
+        code: 'YOUTUBE_RATE_LIMITED',
+      });
+    }
+    res.status(500).json({ error: msg });
   }
 });
 
@@ -108,6 +138,17 @@ router.get('/music/search', async (req, res) => {
   } catch (err) {
     console.warn('[YouTube] Music search failed:', err.message);
     res.status(500).json({ error: err.message, songs: [] });
+  }
+});
+
+// ─── YouTube Personalized Video Recommendations ───────────────────────────────
+router.post('/recommendations', async (req, res) => {
+  try {
+    const payload = await generateYouTubeRecommendations(req.body || {});
+    res.json(payload);
+  } catch (err) {
+    console.error('[YouTube] Recommendations error:', err.message);
+    res.status(500).json({ error: err.message, videos: [] });
   }
 });
 

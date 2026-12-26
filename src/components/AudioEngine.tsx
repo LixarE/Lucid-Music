@@ -19,6 +19,7 @@ import {
   isLocalBackendFileUrl,
 } from '@/lib/apiConfig';
 import { decodeHtml } from '@/utils/text';
+import { recordShortSkip, clearSkipPenalty } from '@/lib/tasteProfile';
 import type { Song } from '@/types/media';
 
 const isAndroid = Capacitor.getPlatform() === 'android';
@@ -70,15 +71,17 @@ export function AudioEngine() {
   const flushListenTime = useCallback(
     (targetSong?: Song | null, reason: 'checkpoint' | 'ended' | 'switch' = 'checkpoint') => {
       const song = targetSong || lastSongRef.current || currentSongRef.current;
-      if (song && listenTimeRef.current >= 5) {
-        const duration = listenTimeRef.current;
+      const listenSeconds = listenTimeRef.current;
+      if (song && listenSeconds >= 5) {
         listenTimeRef.current = 0;
         logPlay({
           songId: song.id,
           title: song.title,
           artist: song.artist,
           albumArt: song.albumArt,
-          listenDuration: duration,
+          listenDuration: listenSeconds,
+          trackDuration: song.duration || undefined,
+          language: song.language || undefined,
           source: song.source || (song.id?.length === 11 ? 'ytmusic' : 'jiosaavn'),
           sessionId: playSessionIdRef.current,
         });
@@ -87,12 +90,28 @@ export function AudioEngine() {
           apiClient
             .post('/search/interaction', {
               songId: song.id,
-              type: duration < 30 ? 'skip' : 'play',
+              type: listenSeconds < 30 ? 'skip' : 'play',
             })
             .catch(() => {});
         }
       } else {
         listenTimeRef.current = 0;
+      }
+
+      if (song && song.id && (reason === 'switch' || reason === 'ended')) {
+        const trackDuration = Number(song.duration) || 0;
+        const hasDuration = trackDuration > 10;
+        const ratio = hasDuration ? listenSeconds / trackDuration : 0;
+        const isShortSkipped = hasDuration ? ratio < 0.25 : listenSeconds < 15;
+        const isCompletedWell = hasDuration
+          ? listenSeconds >= 30 || ratio >= 0.75
+          : listenSeconds >= 45 || listenSeconds >= 30;
+
+        if (reason === 'switch' && listenSeconds >= 1 && isShortSkipped) {
+          recordShortSkip(song.id);
+        } else if (isCompletedWell || (reason === 'ended' && !isShortSkipped)) {
+          clearSkipPenalty(song.id);
+        }
       }
 
       if (reason === 'ended' || reason === 'switch') {
