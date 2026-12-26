@@ -147,7 +147,7 @@ app.get('/files/:filename', (req, res) => {
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'ok',
-    version: '1.7.3',
+    version: '1.7.4',
     capabilities: ['discover', 'jiosaavn-lang'],
     timestamp: new Date().toISOString(),
   });

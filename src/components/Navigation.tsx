@@ -90,7 +90,7 @@ export function Sidebar() {
       <div className="p-5 border-t border-white/10">
         <div className="text-white/45 text-xs text-center flex items-center justify-center gap-1.5">
           <Music2 size={12} aria-hidden="true" />
-          <span>Lucid v1.7.3 · Educational Use</span>
+          <span>Lucid v1.7.4 · Educational Use</span>
         </div>
       </div>
     </aside>
