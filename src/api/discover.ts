@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { apiClient } from '@/lib/apiConfig';
 import { sanitizePlaylist } from '@/api/jiosaavn';
+import { auth } from '@/lib/firebase';
 import type {
   DiscoverHomeResponse,
   Playlist,
@@ -18,8 +19,22 @@ interface DiscoverRotationHistory {
   recentGenres: string[];
 }
 
-function readRotationHistory(): DiscoverRotationHistory {
-  const raw = safeReadStorage(DISCOVER_ROTATION_HISTORY_KEY);
+function getActiveUserKey(explicitUserId?: string): string {
+  const raw = explicitUserId ?? auth.currentUser?.uid ?? 'guest';
+  const clean = String(raw).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  return clean || 'guest';
+}
+
+function getRotationHistoryKey(userKey: string): string {
+  return `${DISCOVER_ROTATION_HISTORY_KEY}:${userKey}`;
+}
+
+function getScheduleKey(userKey: string): string {
+  return `${DISCOVER_SCHEDULE_KEY}:${userKey}`;
+}
+
+function readRotationHistory(userKey: string): DiscoverRotationHistory {
+  const raw = safeReadStorage(getRotationHistoryKey(userKey));
   if (!raw) return { recentArtists: [], recentGenres: [] };
   try {
     const parsed = JSON.parse(raw) as Partial<DiscoverRotationHistory>;
@@ -36,9 +51,9 @@ function readRotationHistory(): DiscoverRotationHistory {
   }
 }
 
-function writeRotationHistory(history: DiscoverRotationHistory): void {
+function writeRotationHistory(userKey: string, history: DiscoverRotationHistory): void {
   safeWriteStorage(
-    DISCOVER_ROTATION_HISTORY_KEY,
+    getRotationHistoryKey(userKey),
     JSON.stringify({
       recentArtists: history.recentArtists.slice(-2),
       recentGenres: history.recentGenres.slice(-2),
@@ -180,8 +195,9 @@ function getTodayLocalDateKey(): string {
   return `${y}-${m}-${d}`;
 }
 
-export function readDiscoverSchedule(): PersistedDiscoverSchedule | null {
-  const raw = safeReadStorage(DISCOVER_SCHEDULE_KEY);
+export function readDiscoverSchedule(explicitUserId?: string): PersistedDiscoverSchedule | null {
+  const userKey = getActiveUserKey(explicitUserId);
+  const raw = safeReadStorage(getScheduleKey(userKey));
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as Partial<PersistedDiscoverSchedule>;
@@ -204,14 +220,15 @@ export function readDiscoverSchedule(): PersistedDiscoverSchedule | null {
   }
 }
 
-function writeDiscoverSchedule(schedule: PersistedDiscoverSchedule): void {
-  safeWriteStorage(DISCOVER_SCHEDULE_KEY, JSON.stringify(schedule));
+function writeDiscoverSchedule(userKey: string, schedule: PersistedDiscoverSchedule): void {
+  safeWriteStorage(getScheduleKey(userKey), JSON.stringify(schedule));
 }
 
-export function clearDiscoverSchedule(): void {
+export function clearDiscoverSchedule(explicitUserId?: string): void {
+  const userKey = getActiveUserKey(explicitUserId);
   try {
     if (typeof localStorage !== 'undefined') {
-      localStorage.removeItem(DISCOVER_SCHEDULE_KEY);
+      localStorage.removeItem(getScheduleKey(userKey));
       localStorage.removeItem(DISCOVER_HOME_CACHE_KEY);
     }
   } catch {
@@ -220,12 +237,15 @@ export function clearDiscoverSchedule(): void {
   inMemoryHomeCache = null;
 }
 
-export function getDiscoverRefreshNeed(todayKey: string = getTodayLocalDateKey()): {
+export function getDiscoverRefreshNeed(
+  todayKey: string = getTodayLocalDateKey(),
+  explicitUserId?: string
+): {
   needsDaily: boolean;
   needsNonDaily: boolean;
   schedule: PersistedDiscoverSchedule | null;
 } {
-  const schedule = readDiscoverSchedule();
+  const schedule = readDiscoverSchedule(explicitUserId);
   if (!schedule || schedule.data.isColdStart || schedule.data.madeForYouCharts.length === 0) {
     return { needsDaily: true, needsNonDaily: true, schedule };
   }
@@ -234,8 +254,11 @@ export function getDiscoverRefreshNeed(todayKey: string = getTodayLocalDateKey()
   return { needsDaily, needsNonDaily, schedule };
 }
 
-export function getCachedDiscoverHome(profileHash?: string): DiscoverHomeResponse | null {
-  const schedule = readDiscoverSchedule();
+export function getCachedDiscoverHome(
+  profileHash?: string,
+  explicitUserId?: string
+): DiscoverHomeResponse | null {
+  const schedule = readDiscoverSchedule(explicitUserId);
   if (schedule?.data && schedule.data.madeForYouCharts.length > 0) {
     return schedule.data;
   }
@@ -256,6 +279,7 @@ export function isDiscoverRouteMissingError(err: unknown): boolean {
 }
 
 export interface DiscoverHomeRequestOptions {
+  userId?: string;
   rotationNonce?: string;
   lastArtist?: string;
   lastGenre?: string;
@@ -266,20 +290,22 @@ export async function fetchDiscoverHome(
   forceRefresh = false,
   options: DiscoverHomeRequestOptions = {}
 ): Promise<DiscoverHomeResponse> {
+  const userKey = getActiveUserKey(options.userId);
   const todayKey = profile.dailyDateKey || getTodayLocalDateKey();
-  const { needsDaily, needsNonDaily, schedule } = getDiscoverRefreshNeed(todayKey);
+  const { needsDaily, needsNonDaily, schedule } = getDiscoverRefreshNeed(todayKey, userKey);
 
-  // Never hit the network on browser reload / tab switch if both clocks are still fresh
+  // Never hit the network on browser reload / tab switch if both clocks are still fresh for THIS user
   if (!forceRefresh && schedule && !needsDaily && !needsNonDaily) {
     return schedule.data;
   }
 
   const requestDaily = needsDaily;
   const requestNonDaily = forceRefresh || needsNonDaily;
-  const history = readRotationHistory();
+  const history = readRotationHistory(userKey);
 
   try {
     const { data } = await apiClient.post<DiscoverHomeResponse>('/discover/home', {
+      userId: userKey,
       profile,
       forceRefresh,
       refreshDailyMix: requestDaily,
@@ -292,7 +318,7 @@ export async function fetchDiscoverHome(
     });
     const sanitized = sanitizeDiscoverHomeResponse(data);
     if (sanitized.recentArtists?.length || sanitized.recentGenres?.length) {
-      writeRotationHistory({
+      writeRotationHistory(userKey, {
         recentArtists: sanitized.recentArtists || history.recentArtists,
         recentGenres: sanitized.recentGenres || history.recentGenres,
       });
@@ -304,7 +330,7 @@ export async function fetchDiscoverHome(
       : schedule?.nonDailyGeneratedAt || sanitized.nonDailyGeneratedAt || Date.now();
 
     if (!sanitized.isColdStart && sanitized.madeForYouCharts.length > 0) {
-      writeDiscoverSchedule({
+      writeDiscoverSchedule(userKey, {
         data: {
           ...sanitized,
           dailyDateKey: nextDailyDateKey,
@@ -321,7 +347,7 @@ export async function fetchDiscoverHome(
       if (schedule?.data) {
         return schedule.data;
       }
-      const cached = getCachedDiscoverHome(profile.profileHash);
+      const cached = getCachedDiscoverHome(profile.profileHash, userKey);
       if (cached) {
         return cached;
       }

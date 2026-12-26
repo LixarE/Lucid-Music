@@ -1,6 +1,7 @@
 import { apiClient } from '@/lib/apiConfig';
 import { generatePlaylistCover } from '@/lib/imageUtils';
 import { queryClient } from '@/lib/queryClient';
+import { decodeHtml } from '@/utils/text';
 import * as localDb from '@/lib/libraryDB';
 import { MASTER_PLAYLIST_ID } from '@/lib/libraryDB';
 import * as sync from '@/lib/librarySync';
@@ -423,15 +424,37 @@ export const addToRecent = async (song: Song) => {
     });
   }
 
-  if (song.source === 'youtube' || song.type === 'video' || (song.id && song.id.length === 11)) {
-    const channelName = (song.channelTitle || song.artist || '').trim();
+  if (song.source === 'ytmusic') {
+    const artistName = getPrimaryArtistName(song.artist);
+    if (artistName && !isIgnoredCreatorName(artistName)) {
+      await addArtistOrChannelToRecent({
+        id: song.artistId || '',
+        name: artistName,
+        type: 'artist',
+        source: 'ytmusic',
+      });
+    }
+  } else if (song.source === 'youtube' || song.type === 'video' || (!song.source && song.id && song.id.length === 11)) {
+    const channelName = decodeHtml(song.channelTitle || song.artist || '').trim();
     const channelId = song.channelId || channelName;
     const channelAvatar = song.channelAvatar || '';
-    if (channelName && channelName.toLowerCase() !== 'unknown' && channelName.toLowerCase() !== 'youtube') {
-      await addChannelToRecent({
+    if (channelName && !isIgnoredCreatorName(channelName)) {
+      await addArtistOrChannelToRecent({
         id: channelId,
         name: channelName,
         image: channelAvatar,
+        type: 'channel',
+        source: 'youtube',
+      });
+    }
+  } else if (song.artist) {
+    const artistName = getPrimaryArtistName(song.artist);
+    if (artistName && !isIgnoredCreatorName(artistName)) {
+      await addArtistOrChannelToRecent({
+        id: song.artistId || '',
+        name: artistName,
+        type: 'artist',
+        source: 'jiosaavn',
       });
     }
   }
@@ -457,51 +480,161 @@ export const addAlbumToRecent = async (album: { id: string; name: string; artist
   queryClient.invalidateQueries({ queryKey: ['recent-albums'] });
 };
 
-// ─── Recently Played YouTube Channels ──────────────────────────
-export interface RecentChannel {
+// ─── Recently Played Channels & Artists ────────────────────────
+export type RecentEntitySource = 'youtube' | 'ytmusic' | 'jiosaavn';
+
+export interface RecentChannelOrArtist {
   id: string;
   name: string;
   image?: string;
   playedAt?: number;
-  type?: 'channel';
-  source?: 'youtube';
+  type: 'channel' | 'artist';
+  source: RecentEntitySource;
 }
 
-export const getRecentlyPlayedChannels = async (limit = 10): Promise<RecentChannel[]> => {
-  let saved: RecentChannel[] = [];
+export type RecentChannel = RecentChannelOrArtist;
+
+const RECENT_CHANNELS_ARTISTS_KEY = 'lucid_recent_channels_and_artists';
+const LEGACY_RECENT_YT_CHANNELS_KEY = 'lucid_recent_yt_channels';
+const MAX_RECENT_ENTITIES = 30;
+
+function getPrimaryArtistName(rawArtist?: string): string {
+  const decoded = decodeHtml(rawArtist || '').trim();
+  if (!decoded) return '';
+  const first = decoded
+    .split(/\s*(?:,|;|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b)\s*/i)
+    .map(part => part.trim())
+    .find(Boolean);
+  return first || decoded;
+}
+
+function isIgnoredCreatorName(name: string): boolean {
+  const lower = name.trim().toLowerCase();
+  return !lower || lower === 'unknown' || lower === 'unknown artist' || lower === 'youtube' || lower === 'various artists';
+}
+
+function readStoredRecentEntities(key: string): RecentChannelOrArtist[] {
   try {
-    const raw = localStorage.getItem('lucid_recent_yt_channels');
-    if (raw) saved = JSON.parse(raw) as RecentChannel[];
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is Partial<RecentChannelOrArtist> & { name: string } =>
+        Boolean(item && typeof item === 'object' && typeof (item as { name?: unknown }).name === 'string')
+      )
+      .map(item => {
+        const source: RecentEntitySource =
+          item.source === 'ytmusic' || item.source === 'jiosaavn' || item.source === 'youtube'
+            ? item.source
+            : item.type === 'artist'
+            ? 'jiosaavn'
+            : 'youtube';
+        const type: 'channel' | 'artist' = source === 'youtube' ? 'channel' : 'artist';
+        return {
+          id: typeof item.id === 'string' ? item.id : '',
+          name: decodeHtml(item.name).trim(),
+          image: typeof item.image === 'string' ? item.image : '',
+          playedAt: Number(item.playedAt) || 0,
+          type,
+          source,
+        };
+      })
+      .filter(item => item.name && !isIgnoredCreatorName(item.name));
   } catch {
-    saved = [];
+    return [];
+  }
+}
+
+export const getRecentlyPlayedChannelsAndArtists = async (
+  limit = 12
+): Promise<RecentChannelOrArtist[]> => {
+  const savedCurrent = readStoredRecentEntities(RECENT_CHANNELS_ARTISTS_KEY);
+  const savedLegacy = readStoredRecentEntities(LEGACY_RECENT_YT_CHANNELS_KEY);
+  const recentSongs = await getRecentlyPlayed(100);
+
+  const ytMusicNames = new Set<string>();
+  const realYtChannelNames = new Set<string>();
+  for (const song of recentSongs) {
+    if (song.source === 'ytmusic') {
+      const name = getPrimaryArtistName(song.artist).toLowerCase();
+      if (name) ytMusicNames.add(name);
+    } else if (song.source === 'youtube' || song.type === 'video') {
+      const name = decodeHtml(song.channelTitle || song.artist || '').trim().toLowerCase();
+      if (name) realYtChannelNames.add(name);
+    }
   }
 
-  const recentSongs = await getRecentlyPlayed(100);
-  const map = new Map<string, RecentChannel>();
+  const map = new Map<string, RecentChannelOrArtist>();
 
-  for (const ch of saved) {
-    if (ch.name) map.set(ch.name.toLowerCase().trim(), ch);
+  // Migrate legacy YouTube channel records, skipping YT Music artists previously misclassified as channels
+  for (const ch of savedLegacy) {
+    const nameKey = ch.name.toLowerCase();
+    if (
+      ch.source === 'youtube' &&
+      (!ch.id || ch.id === ch.name) &&
+      ytMusicNames.has(nameKey) &&
+      !realYtChannelNames.has(nameKey)
+    ) {
+      continue;
+    }
+    const mapKey = `${ch.source}:${nameKey}`;
+    map.set(mapKey, ch);
+  }
+
+  for (const entry of savedCurrent) {
+    const mapKey = `${entry.source}:${entry.name.toLowerCase()}`;
+    const prev = map.get(mapKey);
+    if (!prev || (entry.playedAt || 0) >= (prev.playedAt || 0)) {
+      map.set(mapKey, {
+        ...prev,
+        ...entry,
+        id: entry.id || prev?.id || '',
+        image: entry.image || prev?.image || '',
+      });
+    }
   }
 
   for (const song of recentSongs) {
-    const isYt = song.source === 'youtube' || song.type === 'video' || (song.id && song.id.length === 11);
-    if (!isYt) continue;
-    const name = (song.channelTitle || song.artist || '').trim();
-    if (!name || name.toLowerCase() === 'unknown' || name.toLowerCase() === 'youtube') continue;
+    let source: RecentEntitySource;
+    let type: 'channel' | 'artist';
+    let name: string;
+    let id = '';
+    let image = '';
 
-    const key = name.toLowerCase();
-    const existing = map.get(key);
-    const channelId = song.channelId || existing?.id || name;
-    const image = song.channelAvatar || existing?.image || '';
+    if (song.source === 'ytmusic') {
+      source = 'ytmusic';
+      type = 'artist';
+      name = getPrimaryArtistName(song.artist);
+      id = song.artistId && song.artistId.startsWith('UC') ? song.artistId : '';
+    } else if (song.source === 'youtube' || song.type === 'video' || (!song.source && song.id && song.id.length === 11)) {
+      source = 'youtube';
+      type = 'channel';
+      name = decodeHtml(song.channelTitle || song.artist || '').trim();
+      id = song.channelId || '';
+      image = song.channelAvatar || '';
+    } else {
+      source = 'jiosaavn';
+      type = 'artist';
+      name = getPrimaryArtistName(song.artist);
+      id = song.artistId && /^\d+$/.test(song.artistId) ? song.artistId : '';
+    }
+
+    if (!name || isIgnoredCreatorName(name)) continue;
+
+    const mapKey = `${source}:${name.toLowerCase()}`;
+    const existing = map.get(mapKey);
+    const resolvedId = id || existing?.id || (source === 'youtube' ? name : '');
+    const resolvedImage = image || existing?.image || '';
     const playedAt = Math.max(existing?.playedAt || 0, song.playedAt || 0);
 
-    map.set(key, {
-      id: channelId,
+    map.set(mapKey, {
+      id: resolvedId,
       name,
-      image,
+      image: resolvedImage,
       playedAt,
-      type: 'channel',
-      source: 'youtube',
+      type,
+      source,
     });
   }
 
@@ -510,28 +643,69 @@ export const getRecentlyPlayedChannels = async (limit = 10): Promise<RecentChann
     .slice(0, limit);
 };
 
-export const addChannelToRecent = async (channel: { id?: string; name: string; image?: string }) => {
-  if (!channel.name) return;
+export const getRecentlyPlayedChannels = getRecentlyPlayedChannelsAndArtists;
+
+export const addArtistOrChannelToRecent = async (entry: {
+  id?: string;
+  name: string;
+  image?: string;
+  type: 'channel' | 'artist';
+  source: RecentEntitySource;
+}) => {
+  const cleanName = decodeHtml(entry.name || '').trim();
+  if (!cleanName || isIgnoredCreatorName(cleanName)) return;
   try {
-    const raw = localStorage.getItem('lucid_recent_yt_channels');
-    let list: RecentChannel[] = raw ? (JSON.parse(raw) as RecentChannel[]) : [];
-    const key = channel.name.toLowerCase().trim();
-    const existing = list.find(c => c.name.toLowerCase().trim() === key);
-    list = list.filter(c => c.name.toLowerCase().trim() !== key);
-    list.unshift({
-      id: channel.id || existing?.id || channel.name,
-      name: channel.name,
-      image: channel.image || existing?.image || '',
+    const list = readStoredRecentEntities(RECENT_CHANNELS_ARTISTS_KEY);
+    const key = `${entry.source}:${cleanName.toLowerCase()}`;
+    const existing = list.find(c => `${c.source}:${c.name.toLowerCase()}` === key);
+    const filtered = list.filter(c => `${c.source}:${c.name.toLowerCase()}` !== key);
+    filtered.unshift({
+      id: entry.id || existing?.id || (entry.source === 'youtube' ? cleanName : ''),
+      name: cleanName,
+      image: entry.image || existing?.image || '',
       playedAt: Date.now(),
-      type: 'channel',
-      source: 'youtube',
+      type: entry.type,
+      source: entry.source,
     });
-    if (list.length > 20) list = list.slice(0, 20);
-    localStorage.setItem('lucid_recent_yt_channels', JSON.stringify(list));
-    queryClient.invalidateQueries({ queryKey: ['recent-yt-channels'] });
+    const trimmed = filtered.slice(0, MAX_RECENT_ENTITIES);
+    localStorage.setItem(RECENT_CHANNELS_ARTISTS_KEY, JSON.stringify(trimmed));
+    queryClient.invalidateQueries({ queryKey: ['recent-channels-artists'] });
   } catch {
     // ignore storage errors
   }
+};
+
+export const updateRecentEntityMeta = (entry: {
+  source: RecentEntitySource;
+  name: string;
+  id?: string;
+  image?: string;
+}) => {
+  const cleanName = decodeHtml(entry.name || '').trim();
+  if (!cleanName || (!entry.id && !entry.image)) return;
+  try {
+    const list = readStoredRecentEntities(RECENT_CHANNELS_ARTISTS_KEY);
+    const key = `${entry.source}:${cleanName.toLowerCase()}`;
+    const idx = list.findIndex(c => `${c.source}:${c.name.toLowerCase()}` === key);
+    if (idx >= 0) {
+      const prev = list[idx];
+      const nextId = entry.id || prev.id;
+      const nextImage = entry.image || prev.image;
+      if (nextId === prev.id && nextImage === prev.image) return;
+      list[idx] = { ...prev, id: nextId, image: nextImage };
+      localStorage.setItem(RECENT_CHANNELS_ARTISTS_KEY, JSON.stringify(list));
+    }
+  } catch {
+    // ignore storage errors
+  }
+};
+
+export const addChannelToRecent = async (channel: { id?: string; name: string; image?: string }) => {
+  return addArtistOrChannelToRecent({
+    ...channel,
+    type: 'channel',
+    source: 'youtube',
+  });
 };
 
 // ─── Search History ────────────────────────────────────────────

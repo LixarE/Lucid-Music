@@ -221,3 +221,38 @@ export const getYouTubeInfo = async (videoId: string): Promise<RawSongInput> => 
 export const clearYouTubeCache = async (videoId?: string): Promise<void> => {
   await apiClient.delete('/youtube/cache', { params: videoId ? { videoId } : undefined });
 };
+
+export interface YouTubeRecommendationsRequest {
+  likedChannels: Array<{ id: string; name: string }>;
+  watchedVideoIds: string[];
+  watchedVideoKeys: string[];
+  seedVideos: Array<{ id: string; title: string; artist: string; channelId?: string }>;
+  searchTopics: string[];
+  preferredLanguages: string[];
+  refreshNonce?: string;
+  lastRecommendedIds?: string[];
+}
+
+export interface YouTubeRecommendationsResponse {
+  videos: Song[];
+  detectedLanguages: string[];
+  topicsUsed: string[];
+  generatedAt: string;
+}
+
+export const fetchYouTubeRecommendations = async (
+  payload: YouTubeRecommendationsRequest
+): Promise<YouTubeRecommendationsResponse> => {
+  const { data } = await apiClient.post<{
+    videos?: RawSongInput[];
+    detectedLanguages?: string[];
+    topicsUsed?: string[];
+    generatedAt?: string;
+  }>('/youtube/recommendations', payload);
+  return {
+    videos: (data.videos || []).map(v => normalizeYouTubeVideo(v)),
+    detectedLanguages: Array.isArray(data.detectedLanguages) ? data.detectedLanguages : [],
+    topicsUsed: Array.isArray(data.topicsUsed) ? data.topicsUsed : [],
+    generatedAt: typeof data.generatedAt === 'string' ? data.generatedAt : new Date().toISOString(),
+  };
+};

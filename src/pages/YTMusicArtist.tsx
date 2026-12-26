@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { getYTMusicArtist } from '@/api/ytmusic';
+import { addArtistOrChannelToRecent } from '@/api/library';
 import { SongCard, SkeletonCard, AlbumCard } from '@/components/Cards';
 import { FALLBACK_ART } from '@/components/ArtworkImage';
 import { ArrowLeft, Play, Users, Heart } from 'lucide-react';
@@ -28,6 +29,19 @@ export function YTMusicArtistPage() {
     enabled: !!id,
     staleTime: 5 * 60 * 1000,
   });
+
+  useEffect(() => {
+    const resolvedName = artist?.name || artist?.title || '';
+    if (resolvedName && (artist?.id || id)) {
+      addArtistOrChannelToRecent({
+        id: String(artist?.id || id),
+        name: resolvedName,
+        image: artist?.image || artist?.thumbnail || artist?.avatar || '',
+        type: 'artist',
+        source: 'ytmusic',
+      });
+    }
+  }, [artist?.id, artist?.name, artist?.title, artist?.image, artist?.thumbnail, artist?.avatar, id]);
 
   const handlePlayAll = () => {
     if (artist?.topSongs && artist.topSongs.length > 0) {

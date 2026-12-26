@@ -43,23 +43,56 @@ const TIME_OF_DAY_LABELS = {
 
 const YT_VIDEO_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
 
+const MAX_USER_STATES = 25;
 const dailyMixCache = new Map();
 const rotationHistoryCache = new Map();
 const chartCache = new Map();
+const userScheduleStates = new Map();
 
-let activeScheduleState = {
-  dailyDateKey: '',
-  dailyMixChart: null,
-  nonDailyGeneratedAt: 0,
-  nonDailyCharts: [],
-  topGenres: [],
-  selectedArtist: '',
-  selectedGenre: '',
-  recentArtists: [],
-  recentGenres: [],
-  languages: [],
-  timeOfDay: 'evening',
-};
+function createEmptyScheduleState() {
+  return {
+    dailyDateKey: '',
+    dailyMixChart: null,
+    nonDailyGeneratedAt: 0,
+    nonDailyCharts: [],
+    topGenres: [],
+    selectedArtist: '',
+    selectedGenre: '',
+    recentArtists: [],
+    recentGenres: [],
+    languages: [],
+    timeOfDay: 'evening',
+    updatedAt: 0,
+  };
+}
+
+function normalizeUserState(raw) {
+  const base = createEmptyScheduleState();
+  if (!raw || typeof raw !== 'object') return base;
+  return {
+    ...base,
+    ...raw,
+    nonDailyCharts: Array.isArray(raw.nonDailyCharts) ? raw.nonDailyCharts : [],
+    topGenres: Array.isArray(raw.topGenres) ? raw.topGenres : [],
+    recentArtists: Array.isArray(raw.recentArtists) ? raw.recentArtists.slice(-ROTATION_COOLDOWN_COUNT) : [],
+    recentGenres: Array.isArray(raw.recentGenres) ? raw.recentGenres.slice(-ROTATION_COOLDOWN_COUNT) : [],
+    languages: Array.isArray(raw.languages) ? raw.languages : [],
+  };
+}
+
+function resolveUserKey(userId, profile) {
+  const cleanUid = typeof userId === 'string' ? userId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) : '';
+  if (cleanUid && cleanUid !== 'guest') {
+    return `u_${cleanUid}`;
+  }
+  // When anonymous/guest, isolate by hashed taste signature so distinct listeners never share cached mixes
+  const sig = computeHash({
+    a: (profile.topArtists || []).map((a) => a.name.toLowerCase()),
+    s: (profile.starterArtists || []).map((a) => a.name.toLowerCase()),
+    l: profile.topLanguages || [],
+  });
+  return `g_${sig}`;
+}
 
 function loadPersistedDiscoverState() {
   try {
@@ -69,26 +102,12 @@ function loadPersistedDiscoverState() {
     if (!parsed || typeof parsed !== 'object') return;
 
     const now = Date.now();
-    if (parsed.activeScheduleState && typeof parsed.activeScheduleState === 'object') {
-      activeScheduleState = {
-        ...activeScheduleState,
-        ...parsed.activeScheduleState,
-        nonDailyCharts: Array.isArray(parsed.activeScheduleState.nonDailyCharts)
-          ? parsed.activeScheduleState.nonDailyCharts
-          : [],
-        topGenres: Array.isArray(parsed.activeScheduleState.topGenres)
-          ? parsed.activeScheduleState.topGenres
-          : [],
-        recentArtists: Array.isArray(parsed.activeScheduleState.recentArtists)
-          ? parsed.activeScheduleState.recentArtists.slice(-ROTATION_COOLDOWN_COUNT)
-          : [],
-        recentGenres: Array.isArray(parsed.activeScheduleState.recentGenres)
-          ? parsed.activeScheduleState.recentGenres.slice(-ROTATION_COOLDOWN_COUNT)
-          : [],
-        languages: Array.isArray(parsed.activeScheduleState.languages)
-          ? parsed.activeScheduleState.languages
-          : [],
-      };
+    if (Array.isArray(parsed.userStates)) {
+      for (const [key, state] of parsed.userStates) {
+        if (typeof key === 'string' && state && typeof state === 'object') {
+          userScheduleStates.set(key, normalizeUserState(state));
+        }
+      }
     }
 
     if (Array.isArray(parsed.dailyMixEntries)) {
@@ -132,11 +151,15 @@ function persistDiscoverState() {
       return entries.slice(-maxItems);
     };
 
+    const userEntries = Array.from(userScheduleStates.entries())
+      .sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0))
+      .slice(0, MAX_USER_STATES);
+
     const payload = {
-      activeScheduleState,
-      dailyMixEntries: pruneEntries(dailyMixCache, DAILY_MIX_TTL_MS, 5),
-      chartEntries: pruneEntries(chartCache, CHART_CACHE_TTL_MS, 20),
-      rotationEntries: pruneEntries(rotationHistoryCache, DAILY_MIX_TTL_MS, 20),
+      userStates: userEntries,
+      dailyMixEntries: pruneEntries(dailyMixCache, DAILY_MIX_TTL_MS, 25),
+      chartEntries: pruneEntries(chartCache, CHART_CACHE_TTL_MS, 80),
+      rotationEntries: pruneEntries(rotationHistoryCache, DAILY_MIX_TTL_MS, 25),
     };
     fs.writeFileSync(DISCOVER_STATE_FILE, JSON.stringify(payload), 'utf8');
   } catch (err) {
@@ -1324,6 +1347,7 @@ async function generateColdStartHome(profile, excludeSet, yt) {
 async function generateDiscoverHome(
   rawProfile = {},
   {
+    userId = '',
     forceRefresh = false,
     rotationNonce = '',
     lastArtist = '',
@@ -1356,50 +1380,54 @@ async function generateDiscoverHome(
     return generateColdStartHome(profile, excludeSet, yt);
   }
 
+  const userKey = resolveUserKey(userId, profile);
+  const userShortHash = computeHash({ userKey }).slice(0, 8);
+  const dailyCacheKey = `${userKey}:${profile.dailyDateKey}`;
+  const currentState = userScheduleStates.get(userKey) || createEmptyScheduleState();
+
   // Determine independently whether Daily Mix (once/day) and the other 4 playlists (every 4h or manual) need refresh
   const hasDailyForToday =
-    activeScheduleState.dailyDateKey === profile.dailyDateKey &&
-    Boolean(activeScheduleState.dailyMixChart?.id) &&
-    Boolean(getCacheEntry(dailyMixCache, profile.dailyDateKey, DAILY_MIX_TTL_MS));
+    currentState.dailyDateKey === profile.dailyDateKey &&
+    Boolean(currentState.dailyMixChart?.id) &&
+    Boolean(getCacheEntry(dailyMixCache, dailyCacheKey, DAILY_MIX_TTL_MS));
   const shouldRefreshDaily = refreshDailyMix === true ? true : !hasDailyForToday;
 
   const isNonDailyStillFresh =
-    activeScheduleState.nonDailyGeneratedAt > 0 &&
-    now - activeScheduleState.nonDailyGeneratedAt < HOME_CACHE_TTL_MS &&
-    Array.isArray(activeScheduleState.nonDailyCharts) &&
-    activeScheduleState.nonDailyCharts.length > 0;
+    currentState.nonDailyGeneratedAt > 0 &&
+    now - currentState.nonDailyGeneratedAt < HOME_CACHE_TTL_MS &&
+    Array.isArray(currentState.nonDailyCharts) &&
+    currentState.nonDailyCharts.length > 0;
   const shouldRefreshNonDaily =
     forceRefresh || refreshNonDaily === true || !isNonDailyStillFresh;
 
-  // Return persisted snapshot immediately when neither clock is due (zero upstream API calls, zero rotation!)
+  // Return persisted per-user snapshot immediately when neither clock is due (zero upstream API calls, zero rotation!)
   if (!shouldRefreshDaily && !shouldRefreshNonDaily) {
     const cachedCharts = [
-      activeScheduleState.dailyMixChart,
-      ...activeScheduleState.nonDailyCharts,
+      currentState.dailyMixChart,
+      ...currentState.nonDailyCharts,
     ].filter(Boolean);
     return {
       madeForYouCharts: cachedCharts.slice(0, 5).map(toChartSummary),
       trendingCharts: [],
       isColdStart: false,
-      languages: activeScheduleState.languages.length > 0 ? activeScheduleState.languages : profile.topLanguages,
-      topGenres: activeScheduleState.topGenres,
-      selectedArtist: activeScheduleState.selectedArtist,
-      selectedGenre: activeScheduleState.selectedGenre,
-      recentArtists: activeScheduleState.recentArtists,
-      recentGenres: activeScheduleState.recentGenres,
-      timeOfDay: activeScheduleState.timeOfDay || profile.timeOfDay,
-      dailyDateKey: activeScheduleState.dailyDateKey,
-      nonDailyGeneratedAt: activeScheduleState.nonDailyGeneratedAt,
-      generatedAt: new Date(activeScheduleState.nonDailyGeneratedAt || now).toISOString(),
+      languages: currentState.languages.length > 0 ? currentState.languages : profile.topLanguages,
+      topGenres: currentState.topGenres,
+      selectedArtist: currentState.selectedArtist,
+      selectedGenre: currentState.selectedGenre,
+      recentArtists: currentState.recentArtists,
+      recentGenres: currentState.recentGenres,
+      timeOfDay: currentState.timeOfDay || profile.timeOfDay,
+      dailyDateKey: currentState.dailyDateKey,
+      nonDailyGeneratedAt: currentState.nonDailyGeneratedAt,
+      generatedAt: new Date(currentState.nonDailyGeneratedAt || now).toISOString(),
     };
   }
 
   const [yt, ytm] = await Promise.all([getYT(), getYTMusic()]);
 
-  const baseTasteKey = 'global';
-  const storedHistory = getCacheEntry(rotationHistoryCache, baseTasteKey, DAILY_MIX_TTL_MS) || {
-    recentArtists: activeScheduleState.recentArtists || [],
-    recentGenres: activeScheduleState.recentGenres || [],
+  const storedHistory = getCacheEntry(rotationHistoryCache, userKey, DAILY_MIX_TTL_MS) || {
+    recentArtists: currentState.recentArtists || [],
+    recentGenres: currentState.recentGenres || [],
   };
   const artistAvoidList = normalizeCooldownList([
     ...storedHistory.recentArtists,
@@ -1417,17 +1445,18 @@ async function generateDiscoverHome(
   const top5Artists = mergedArtists.slice(0, 5);
 
   const tasteHash = computeHash({
+    userShortHash,
     dailyDateKey: profile.dailyDateKey,
     timeOfDay: profile.timeOfDay,
     now,
     ...(nonceStr ? { nonce: nonceStr } : {}),
   });
 
-  // 1. Daily Mix: strictly once per local calendar day
-  let dailyChart = hasDailyForToday ? getCacheEntry(dailyMixCache, profile.dailyDateKey, DAILY_MIX_TTL_MS) : null;
-  let nextDailyDateKey = activeScheduleState.dailyDateKey;
+  // 1. Daily Mix: strictly once per local calendar day, isolated per user
+  let dailyChart = hasDailyForToday ? getCacheEntry(dailyMixCache, dailyCacheKey, DAILY_MIX_TTL_MS) : null;
+  let nextDailyDateKey = currentState.dailyDateKey;
   if (shouldRefreshDaily || !dailyChart) {
-    const dailyKeyId = `day_${profile.dailyDateKey}`;
+    const dailyKeyId = `${userShortHash}_${profile.dailyDateKey}`;
     const generatedDaily = await buildDailyMixChart(profile, excludeSet, dailyKeyId, yt, ytm).catch((err) => {
       console.warn('[Discover] Daily Mix error:', err.message);
       return null;
@@ -1435,23 +1464,23 @@ async function generateDiscoverHome(
     if (generatedDaily) {
       dailyChart = generatedDaily;
       nextDailyDateKey = profile.dailyDateKey;
-      setCacheEntry(dailyMixCache, profile.dailyDateKey, generatedDaily, DAILY_MIX_CACHE_MAX);
+      setCacheEntry(dailyMixCache, dailyCacheKey, generatedDaily, DAILY_MIX_CACHE_MAX);
       cacheDynamicCharts([generatedDaily]);
     }
   }
 
-  // 2. Non-daily 4 playlists: strictly on 4-hour interval or manual Refresh
-  let nextNonDailyCharts = activeScheduleState.nonDailyCharts;
-  let nextNonDailyGeneratedAt = activeScheduleState.nonDailyGeneratedAt;
-  let nextTopGenres = activeScheduleState.topGenres;
-  let nextSelectedArtist = activeScheduleState.selectedArtist;
-  let nextSelectedGenre = activeScheduleState.selectedGenre;
+  // 2. Non-daily 4 playlists: strictly on 4-hour interval or manual Refresh, isolated per user
+  let nextNonDailyCharts = currentState.nonDailyCharts;
+  let nextNonDailyGeneratedAt = currentState.nonDailyGeneratedAt;
+  let nextTopGenres = currentState.topGenres;
+  let nextSelectedArtist = currentState.selectedArtist;
+  let nextSelectedGenre = currentState.selectedGenre;
   let nextRecentArtists = artistAvoidList;
   let nextRecentGenres = genreAvoidList;
   let trendingCharts = [];
 
   if (shouldRefreshNonDaily) {
-    const selectedArtist = seededPick(top5Artists, `${slotSeed}:artist`, {
+    const selectedArtist = seededPick(top5Artists, `${userShortHash}:${slotSeed}:artist`, {
       avoidValues: artistAvoidList,
       keyFn: (a) => a?.name || '',
     });
@@ -1468,7 +1497,7 @@ async function generateDiscoverHome(
       })),
     ]);
 
-    const selectedGenre = seededPick(topGenres, `${slotSeed}:genre`, {
+    const selectedGenre = seededPick(topGenres, `${userShortHash}:${slotSeed}:genre`, {
       avoidValues: genreAvoidList,
       keyFn: (g) => g || '',
     });
@@ -1477,7 +1506,7 @@ async function generateDiscoverHome(
     nextRecentGenres = pushCooldownList(genreAvoidList, selectedGenre || '');
     setCacheEntry(
       rotationHistoryCache,
-      baseTasteKey,
+      userKey,
       { recentArtists: nextRecentArtists, recentGenres: nextRecentGenres },
       ROTATION_HISTORY_MAX
     );
@@ -1526,9 +1555,9 @@ async function generateDiscoverHome(
     trendingCharts = formatTrendingCharts(jioHome.charts);
   }
 
-  activeScheduleState = {
+  const nextState = {
     dailyDateKey: nextDailyDateKey || profile.dailyDateKey,
-    dailyMixChart: dailyChart ? toChartSummary(dailyChart) : activeScheduleState.dailyMixChart,
+    dailyMixChart: dailyChart ? toChartSummary(dailyChart) : currentState.dailyMixChart,
     nonDailyGeneratedAt: nextNonDailyGeneratedAt || now,
     nonDailyCharts: (nextNonDailyCharts || []).map(toChartSummary),
     topGenres: nextTopGenres,
@@ -1538,7 +1567,9 @@ async function generateDiscoverHome(
     recentGenres: nextRecentGenres,
     languages: profile.topLanguages,
     timeOfDay: profile.timeOfDay,
+    updatedAt: now,
   };
+  userScheduleStates.set(userKey, nextState);
   persistDiscoverState();
 
   const orderedCharts = [dailyChart, ...(nextNonDailyCharts || [])].filter(Boolean);
@@ -1553,9 +1584,9 @@ async function generateDiscoverHome(
     recentArtists: nextRecentArtists,
     recentGenres: nextRecentGenres,
     timeOfDay: profile.timeOfDay,
-    dailyDateKey: activeScheduleState.dailyDateKey,
-    nonDailyGeneratedAt: activeScheduleState.nonDailyGeneratedAt,
-    generatedAt: new Date(activeScheduleState.nonDailyGeneratedAt || now).toISOString(),
+    dailyDateKey: nextState.dailyDateKey,
+    nonDailyGeneratedAt: nextState.nonDailyGeneratedAt,
+    generatedAt: new Date(nextState.nonDailyGeneratedAt || now).toISOString(),
   };
 }
 

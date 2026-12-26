@@ -7,6 +7,8 @@ import {
   Clock,
   Sparkles,
   Tv2,
+  Music2,
+  Users,
   Settings,
   RefreshCw,
   SlidersHorizontal,
@@ -15,7 +17,8 @@ import {
 } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { clsx } from 'clsx';
-import { getHomeData } from '@/api/jiosaavn';
+import { getHomeData, searchArtists } from '@/api/jiosaavn';
+import { searchYTMusic } from '@/api/ytmusic';
 import {
   clearDiscoverSchedule,
   fetchDiscoverHome,
@@ -26,12 +29,14 @@ import {
 import {
   getRecentlyPlayed,
   getRecentlyPlayedAlbums,
-  getRecentlyPlayedChannels,
+  getRecentlyPlayedChannelsAndArtists,
   getSearchHistory,
-  type RecentChannel,
+  updateRecentEntityMeta,
+  type RecentChannelOrArtist,
   type RecentlyPlayedAlbum,
 } from '@/api/library';
-import { searchYouTube } from '@/api/youtube';
+import { fetchYouTubeRecommendations, searchYouTube } from '@/api/youtube';
+import { computeYouTubeVideoProfile } from '@/lib/ytVideoProfile';
 import { SongCard, AlbumCard, PlaylistCard, SkeletonCard } from '@/components/Cards';
 import { FALLBACK_ART } from '@/components/ArtworkImage';
 import { SettingsModal } from '@/components/SettingsModal';
@@ -39,6 +44,9 @@ import { TasteStarterCard } from '@/components/TasteStarterCard';
 import { useScrollRestoration } from '@/hooks/useScrollRestoration';
 import { useTrackerStore } from '@/store/trackerStore';
 import { useLibraryStore } from '@/store/libraryStore';
+import { useToastStore } from '@/store/toastStore';
+import { auth } from '@/lib/firebase';
+import { onAuthStateChanged } from 'firebase/auth';
 import {
   computeTasteProfile,
   getLocalDateKey,
@@ -106,56 +114,197 @@ function SectionHeader({
   );
 }
 
-function RecentChannelCard({ channel }: { channel: RecentChannel }) {
+function isValidRecentEntityId(item: RecentChannelOrArtist): boolean {
+  if (!item.id) return false;
+  if (item.source === 'ytmusic') return item.id.startsWith('UC');
+  if (item.source === 'jiosaavn') return /^\d+$/.test(item.id);
+  return item.id !== item.name;
+}
+
+function RecentChannelOrArtistCard({ entry }: { entry: RecentChannelOrArtist }) {
   const navigate = useNavigate();
   const [imgError, setImgError] = useState(false);
+  const [isOpening, setIsOpening] = useState(false);
+  const hasRealId = isValidRecentEntityId(entry);
 
-  const { data: searchedImage } = useQuery({
-    queryKey: ['yt-channel-avatar', channel.name],
-    queryFn: async () => {
+  const { data: resolvedMeta } = useQuery({
+    queryKey: ['recent-entity-meta', entry.source, entry.name],
+    queryFn: async (): Promise<{ id?: string; image?: string } | null> => {
       try {
-        const res = await searchYouTube(channel.name);
-        const first = res.channels?.[0];
-        return first?.image || first?.thumbnail || first?.avatar || null;
+        const targetLower = entry.name.toLowerCase().trim();
+        if (entry.source === 'youtube') {
+          const res = await searchYouTube(entry.name);
+          const match =
+            res.channels?.find(c => (c.name || '').toLowerCase().trim() === targetLower) ||
+            res.channels?.[0];
+          const meta = match
+            ? {
+                id: match.id || undefined,
+                image: match.image || match.thumbnail || match.avatar || undefined,
+              }
+            : null;
+          if (meta) updateRecentEntityMeta({ source: 'youtube', name: entry.name, ...meta });
+          return meta;
+        }
+        if (entry.source === 'ytmusic') {
+          const res = await searchYTMusic(entry.name, 'artists');
+          const match =
+            res.artists?.find(a => (a.name || '').toLowerCase().trim() === targetLower && a.id?.startsWith('UC')) ||
+            res.artists?.find(a => a.id?.startsWith('UC'));
+          const meta = match
+            ? {
+                id: match.id || undefined,
+                image: match.image || match.thumbnail || match.avatar || undefined,
+              }
+            : null;
+          if (meta) updateRecentEntityMeta({ source: 'ytmusic', name: entry.name, ...meta });
+          return meta;
+        }
+        const res = await searchArtists(entry.name);
+        const match =
+          res.artists?.find(a => (a.name || '').toLowerCase().trim() === targetLower && /^\d+$/.test(a.id)) ||
+          res.artists?.find(a => /^\d+$/.test(a.id));
+        const meta = match
+          ? {
+              id: match.id || undefined,
+              image: match.image || match.thumbnail || match.avatar || undefined,
+            }
+          : null;
+        if (meta) updateRecentEntityMeta({ source: 'jiosaavn', name: entry.name, ...meta });
+        return meta;
       } catch {
         return null;
       }
     },
-    enabled: (!channel.image || imgError) && Boolean(channel.name),
+    enabled: (!entry.image || imgError || !hasRealId) && Boolean(entry.name),
     staleTime: 60 * 60 * 1000,
   });
 
-  const rawImage = !imgError && channel.image ? channel.image : searchedImage || '';
+  const resolvedId = hasRealId ? entry.id : resolvedMeta?.id || '';
+  const rawImage = !imgError && entry.image ? entry.image : resolvedMeta?.image || '';
   let finalImage = rawImage;
   if (typeof finalImage === 'string' && finalImage.startsWith('//')) {
     finalImage = 'https:' + finalImage;
   }
   const displayImage = finalImage || FALLBACK_ART;
 
+  const isYouTube = entry.source === 'youtube';
+  const isYTMusic = entry.source === 'ytmusic';
+  const label = isYouTube ? 'Channel' : isYTMusic ? 'YT Music' : 'JioSaavn';
+  const BadgeIcon = isYouTube ? Tv2 : isYTMusic ? Music2 : Users;
+
+  const handleOpen = async () => {
+    if (isOpening) return;
+    if (isYouTube) {
+      navigate(`/youtube/channel/${encodeURIComponent(resolvedId || entry.id || entry.name)}`);
+      return;
+    }
+    if (isYTMusic) {
+      if (resolvedId && resolvedId.startsWith('UC')) {
+        navigate(`/ytmusic/artist/${resolvedId}`);
+        return;
+      }
+      setIsOpening(true);
+      try {
+        const res = await searchYTMusic(entry.name, 'artists');
+        const targetLower = entry.name.toLowerCase().trim();
+        const match =
+          res.artists?.find(a => (a.name || '').toLowerCase().trim() === targetLower && a.id?.startsWith('UC')) ||
+          res.artists?.find(a => a.id?.startsWith('UC'));
+        if (match?.id) {
+          updateRecentEntityMeta({ source: 'ytmusic', name: entry.name, id: match.id, image: match.image });
+          navigate(`/ytmusic/artist/${match.id}`);
+          return;
+        }
+        useToastStore.getState().showToast(`Could not open ${decodeHtml(entry.name)}`, 'error');
+      } catch {
+        useToastStore.getState().showToast(`Could not open ${decodeHtml(entry.name)}`, 'error');
+      } finally {
+        setIsOpening(false);
+      }
+      return;
+    }
+    if (resolvedId && /^\d+$/.test(resolvedId)) {
+      navigate(`/artist/${resolvedId}`);
+      return;
+    }
+    setIsOpening(true);
+    try {
+      const res = await searchArtists(entry.name);
+      const targetLower = entry.name.toLowerCase().trim();
+      const match =
+        res.artists?.find(a => (a.name || '').toLowerCase().trim() === targetLower && /^\d+$/.test(a.id)) ||
+        res.artists?.find(a => /^\d+$/.test(a.id));
+      if (match?.id) {
+        updateRecentEntityMeta({ source: 'jiosaavn', name: entry.name, id: match.id, image: match.image });
+        navigate(`/artist/${match.id}`);
+        return;
+      }
+      useToastStore.getState().showToast(`Could not open ${decodeHtml(entry.name)}`, 'error');
+    } catch {
+      useToastStore.getState().showToast(`Could not open ${decodeHtml(entry.name)}`, 'error');
+    } finally {
+      setIsOpening(false);
+    }
+  };
+
   return (
     <button
       type="button"
-      onClick={() => navigate(`/youtube/channel/${channel.id || channel.name}`)}
-      className="w-full flex flex-col items-center gap-3 p-3.5 rounded-2xl bg-white/[0.03] border border-white/[0.06] hover:bg-white/[0.07] hover:border-red-500/30 cursor-pointer group sm:transition-all sm:duration-300 sm:hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/60"
+      onClick={handleOpen}
+      className={clsx(
+        'w-full flex flex-col items-center gap-3 p-3.5 rounded-2xl bg-white/[0.03] border border-white/[0.06] hover:bg-white/[0.07] cursor-pointer group sm:transition-all sm:duration-300 sm:hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/60',
+        isYouTube
+          ? 'hover:border-red-500/30'
+          : isYTMusic
+          ? 'hover:border-pink-500/30'
+          : 'hover:border-emerald-500/30'
+      )}
     >
       <div className="relative w-20 h-20 sm:w-24 sm:h-24">
         <img
           src={displayImage}
-          alt={decodeHtml(channel.name) || 'Channel'}
+          alt={decodeHtml(entry.name) || label}
           loading="lazy"
           referrerPolicy="no-referrer"
           onError={() => setImgError(true)}
-          className="w-full h-full object-cover rounded-full border-2 border-white/10 group-hover:border-red-400/50 transition-all shadow-md bg-surface-2"
+          className={clsx(
+            'w-full h-full object-cover rounded-full border-2 border-white/10 transition-all shadow-md bg-surface-2',
+            isYouTube
+              ? 'group-hover:border-red-400/50'
+              : isYTMusic
+              ? 'group-hover:border-pink-400/50'
+              : 'group-hover:border-emerald-400/50'
+          )}
         />
-        <div className="absolute inset-0 rounded-full bg-red-500/20 opacity-0 group-hover:opacity-100 transition-all" />
+        <div
+          className={clsx(
+            'absolute inset-0 rounded-full opacity-0 group-hover:opacity-100 transition-all',
+            isYouTube ? 'bg-red-500/20' : isYTMusic ? 'bg-pink-500/20' : 'bg-emerald-500/20'
+          )}
+        />
       </div>
       <div className="text-center w-full min-w-0">
-        <div className="text-sm font-semibold text-white truncate max-w-full group-hover:text-red-300 transition-colors">
-          {decodeHtml(channel.name)}
+        <div
+          className={clsx(
+            'text-sm font-semibold text-white truncate max-w-full transition-colors',
+            isYouTube
+              ? 'group-hover:text-red-300'
+              : isYTMusic
+              ? 'group-hover:text-pink-300'
+              : 'group-hover:text-emerald-300'
+          )}
+        >
+          {decodeHtml(entry.name)}
         </div>
         <div className="text-[11px] text-white/60 flex items-center justify-center gap-1 mt-0.5">
-          <Tv2 size={11} className="text-red-400/80" />
-          <span>Channel</span>
+          <BadgeIcon
+            size={11}
+            className={
+              isYouTube ? 'text-red-400/80' : isYTMusic ? 'text-pink-400/80' : 'text-emerald-400/80'
+            }
+          />
+          <span>{label}</span>
         </div>
       </div>
     </button>
@@ -166,8 +315,11 @@ export function HomePage() {
   const [greeting, setGreeting] = useState('');
   const [showSettings, setShowSettings] = useState(false);
   const [showTasteEditor, setShowTasteEditor] = useState(false);
+  const [currentUid, setCurrentUid] = useState<string>(() => auth.currentUser?.uid || 'guest');
+  const [authReady, setAuthReady] = useState<boolean>(() => Boolean(auth.currentUser));
   const [starterArtists, setStarterArtists] = useState<TasteArtistSeed[]>(() => getStarterArtists());
   const [isRefreshingMix, setIsRefreshingMix] = useState(false);
+  const [isRefreshingYtRecs, setIsRefreshingYtRecs] = useState(false);
   const [timeSlot, setTimeSlot] = useState(() => ({
     key: `${getLocalDateKey()}:${getTimeOfDayBucket()}:${getRotationSlot()}`,
     nowMs: Date.now(),
@@ -181,6 +333,14 @@ export function HomePage() {
   const followedArtists = useLibraryStore(s => s.followedArtists);
   const savedAlbums = useLibraryStore(s => s.savedAlbums);
   const isLibraryLoaded = useLibraryStore(s => s.isLoaded);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, user => {
+      setCurrentUid(user?.uid || 'guest');
+      setAuthReady(true);
+    });
+    return () => unsubscribe();
+  }, []);
 
   useEffect(() => {
     const updateClock = () => {
@@ -214,9 +374,9 @@ export function HomePage() {
     staleTime: 60 * 1000,
   });
 
-  const { data: recentChannels } = useQuery({
-    queryKey: ['recent-yt-channels'],
-    queryFn: () => getRecentlyPlayedChannels(10),
+  const { data: recentChannelsAndArtists } = useQuery({
+    queryKey: ['recent-channels-artists'],
+    queryFn: () => getRecentlyPlayedChannelsAndArtists(12),
     staleTime: 30 * 1000,
   });
 
@@ -237,9 +397,12 @@ export function HomePage() {
 
   const languageKey = tasteProfile.topLanguages.join(',');
 
-  const initialCachedDiscover = useMemo(() => getCachedDiscoverHome(), []);
+  const initialCachedDiscover = useMemo(
+    () => (authReady ? getCachedDiscoverHome(undefined, currentUid) : null),
+    [authReady, currentUid]
+  );
   const hasPersistedDiscover = Boolean(initialCachedDiscover?.madeForYouCharts?.length);
-  const isProfileHydrated = !trackerLoading && isLibraryLoaded && !recentLoading;
+  const isProfileHydrated = authReady && !trackerLoading && isLibraryLoaded && !recentLoading;
 
   const {
     data: discoverData,
@@ -248,10 +411,10 @@ export function HomePage() {
     error: discoverQueryError,
     refetch: refetchDiscover,
   } = useQuery({
-    queryKey: ['discover-home'],
-    queryFn: () => fetchDiscoverHome(tasteProfile, false),
+    queryKey: ['discover-home', currentUid],
+    queryFn: () => fetchDiscoverHome(tasteProfile, false, { userId: currentUid }),
     initialData: initialCachedDiscover ?? undefined,
-    enabled: hasPersistedDiscover || isProfileHydrated,
+    enabled: authReady && (hasPersistedDiscover || isProfileHydrated),
     staleTime: Infinity,
     gcTime: Infinity,
     refetchOnMount: false,
@@ -264,11 +427,14 @@ export function HomePage() {
     retryDelay: attemptIndex => Math.min(1000 * 2 ** attemptIndex, 5000),
   });
 
-  // Automatically trigger refresh strictly when Daily Mix day rolls over or 4 hours elapse
+  // Automatically trigger refresh strictly when Daily Mix day rolls over or 4 hours elapse for this user
   useEffect(() => {
     const checkDue = () => {
       if (!isProfileHydrated) return;
-      const { needsDaily, needsNonDaily, schedule } = getDiscoverRefreshNeed(getLocalDateKey());
+      const { needsDaily, needsNonDaily, schedule } = getDiscoverRefreshNeed(
+        getLocalDateKey(),
+        currentUid
+      );
       if (schedule && (needsDaily || needsNonDaily)) {
         refetchDiscover();
       }
@@ -276,7 +442,69 @@ export function HomePage() {
     checkDue();
     const timer = window.setInterval(checkDue, 60 * 1000);
     return () => window.clearInterval(timer);
-  }, [isProfileHydrated, refetchDiscover, timeSlot.key]);
+  }, [currentUid, isProfileHydrated, refetchDiscover, timeSlot.key]);
+
+  const ytVideoProfile = useMemo(
+    () =>
+      computeYouTubeVideoProfile({
+        events,
+        recentSongs: recentlyPlayed,
+        likedSongs,
+        followedArtists,
+        searchHistory,
+      }),
+    [events, recentlyPlayed, likedSongs, followedArtists, searchHistory]
+  );
+
+  const {
+    data: ytRecData,
+    isLoading: ytRecLoading,
+    isError: ytRecError,
+    refetch: refetchYtRecs,
+  } = useQuery({
+    queryKey: ['youtube-recommendations'],
+    queryFn: () =>
+      fetchYouTubeRecommendations({
+        likedChannels: ytVideoProfile.likedChannels,
+        watchedVideoIds: ytVideoProfile.watchedVideoIds,
+        watchedVideoKeys: ytVideoProfile.watchedVideoKeys,
+        seedVideos: ytVideoProfile.seedVideos,
+        searchTopics: ytVideoProfile.searchTopics,
+        preferredLanguages: ytVideoProfile.preferredLanguages,
+        refreshNonce: String(Date.now()),
+      }),
+    enabled: ytVideoProfile.isEligible && isProfileHydrated,
+    staleTime: Infinity,
+    gcTime: Infinity,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: 2,
+  });
+
+  const handleRefreshYtRecs = async () => {
+    if (isRefreshingYtRecs || !ytVideoProfile.isEligible) return;
+    setIsRefreshingYtRecs(true);
+    try {
+      const fresh = await fetchYouTubeRecommendations({
+        likedChannels: ytVideoProfile.likedChannels,
+        watchedVideoIds: ytVideoProfile.watchedVideoIds,
+        watchedVideoKeys: ytVideoProfile.watchedVideoKeys,
+        seedVideos: ytVideoProfile.seedVideos,
+        searchTopics: ytVideoProfile.searchTopics,
+        preferredLanguages: ytVideoProfile.preferredLanguages,
+        refreshNonce: String(Date.now()),
+        lastRecommendedIds: (ytRecData?.videos || []).map(v => v.id),
+      });
+      queryClient.setQueryData(['youtube-recommendations'], fresh);
+    } catch {
+      // keep existing videos on transient failure
+    } finally {
+      setIsRefreshingYtRecs(false);
+    }
+  };
+
+  const ytRecommendedVideos: Song[] = ytRecData?.videos || [];
 
   const { data: homeData, isLoading: homeLoading } = useQuery({
     queryKey: ['home', languageKey],
@@ -289,11 +517,12 @@ export function HomePage() {
     setIsRefreshingMix(true);
     try {
       const fresh = await fetchDiscoverHome(tasteProfile, true, {
+        userId: currentUid,
         rotationNonce: String(Date.now()),
         lastArtist: discoverData?.selectedArtist,
         lastGenre: discoverData?.selectedGenre,
       });
-      queryClient.setQueryData(['discover-home'], fresh);
+      queryClient.setQueryData(['discover-home', currentUid], fresh);
     } catch {
       // keep existing cached charts on transient failure
     } finally {
@@ -305,7 +534,7 @@ export function HomePage() {
     const updatedStarters = getStarterArtists();
     setStarterArtists(updatedStarters);
     setShowTasteEditor(false);
-    clearDiscoverSchedule();
+    clearDiscoverSchedule(currentUid);
     const updatedProfile = computeTasteProfile({
       events,
       likedSongs,
@@ -318,11 +547,12 @@ export function HomePage() {
     });
     try {
       const fresh = await fetchDiscoverHome(updatedProfile, true, {
+        userId: currentUid,
         rotationNonce: String(Date.now()),
       });
-      queryClient.setQueryData(['discover-home'], fresh);
+      queryClient.setQueryData(['discover-home', currentUid], fresh);
     } catch {
-      queryClient.invalidateQueries({ queryKey: ['discover-home'] });
+      queryClient.invalidateQueries({ queryKey: ['discover-home', currentUid] });
     }
   };
 
@@ -478,6 +708,62 @@ export function HomePage() {
           </section>
         )}
 
+        {/* Recommended YouTube Videos (shown once >= 3 YT videos played or >= 1 YT channel liked) */}
+        {ytVideoProfile.isEligible && (ytRecommendedVideos.length > 0 || ytRecLoading || ytRecError) && (
+          <section className="mb-10 page-section">
+            <SectionHeader
+              icon={Tv2}
+              title="Recommended Videos"
+              subtitle="New & related videos from your liked channels & topics"
+              action={
+                <button
+                  type="button"
+                  onClick={handleRefreshYtRecs}
+                  disabled={isRefreshingYtRecs || ytRecLoading}
+                  aria-label="Refresh recommended YouTube videos"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/5 border border-white/10 hover:bg-white/10 text-xs font-medium text-white/75 hover:text-white transition-colors disabled:opacity-50 active:scale-[0.96] flex-shrink-0 cursor-pointer"
+                >
+                  <RefreshCw
+                    size={13}
+                    className={clsx((isRefreshingYtRecs || ytRecLoading) && 'animate-spin')}
+                    aria-hidden="true"
+                  />
+                  <span>{isRefreshingYtRecs ? 'Updating' : 'Refresh'}</span>
+                </button>
+              }
+            />
+            {ytRecommendedVideos.length > 0 ? (
+              <div className="grid grid-rows-3 grid-flow-col auto-cols-[85vw] overflow-x-auto no-scrollbar pb-4 -mx-6 px-6 gap-2 sm:mx-0 sm:px-0 sm:pb-0 sm:grid-rows-none sm:grid-flow-row sm:auto-cols-auto sm:grid-cols-2">
+                {ytRecommendedVideos.map((video: Song) => (
+                  <div key={video.id}>
+                    <SongCard song={video} queue={ytRecommendedVideos} compact />
+                  </div>
+                ))}
+              </div>
+            ) : ytRecLoading ? (
+              <div className="grid grid-rows-3 grid-flow-col auto-cols-[85vw] overflow-x-auto no-scrollbar pb-4 -mx-6 px-6 gap-2 sm:mx-0 sm:px-0 sm:pb-0 sm:grid-rows-none sm:grid-flow-row sm:auto-cols-auto sm:grid-cols-2">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div key={i} className="h-14 rounded-xl skeleton" />
+                ))}
+              </div>
+            ) : (
+              <div className="rounded-2xl bg-white/[0.03] border border-white/10 p-4 flex items-center justify-between gap-3">
+                <p className="text-xs text-white/60">
+                  Could not load YouTube video recommendations right now.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => refetchYtRecs()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-brand-500/20 border border-brand-500/40 text-xs font-semibold text-brand-300 hover:bg-brand-500/30 transition-colors cursor-pointer"
+                >
+                  <RefreshCw size={12} aria-hidden="true" />
+                  Retry
+                </button>
+              </div>
+            )}
+          </section>
+        )}
+
         {/* Recently Played */}
         {recentlyPlayed && recentlyPlayed.length > 0 && (
           <section className="mb-10 page-section">
@@ -511,22 +797,18 @@ export function HomePage() {
           </section>
         )}
 
-        {/* Recently Played YouTube Channels */}
-        {recentChannels && recentChannels.length > 0 && (
+        {/* Recent Channels & Artists */}
+        {recentChannelsAndArtists && recentChannelsAndArtists.length > 0 && (
           <section className="mb-10 page-section">
-            <div className="flex items-center gap-3 mb-5">
-              <div className="w-8 h-8 rounded-xl bg-red-500/20 flex items-center justify-center">
-                <Tv2 size={16} className="text-red-400" />
-              </div>
-              <div>
-                <h2 className="section-title mb-0">Recent Channels</h2>
-                <p className="text-white/60 text-xs">YouTube channels you recently tuned into</p>
-              </div>
-            </div>
+            <SectionHeader
+              icon={Users}
+              title="Recent Channels & Artists"
+              subtitle="YouTube channels, JioSaavn & YT Music artists"
+            />
             <div className="flex flex-row overflow-x-auto no-scrollbar sm:grid sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-4 pb-4 -mx-6 px-6 sm:mx-0 sm:px-0 sm:pb-0">
-              {recentChannels.map((channel: RecentChannel) => (
-                <div key={channel.id || channel.name} className="min-w-[36vw] sm:min-w-0 flex-shrink-0">
-                  <RecentChannelCard channel={channel} />
+              {recentChannelsAndArtists.map((entry: RecentChannelOrArtist) => (
+                <div key={`${entry.source}:${entry.id || entry.name}`} className="min-w-[36vw] sm:min-w-0 flex-shrink-0">
+                  <RecentChannelOrArtistCard entry={entry} />
                 </div>
               ))}
             </div>

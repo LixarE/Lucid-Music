@@ -10,6 +10,7 @@ const CHART_ID_RE = /^[a-zA-Z0-9_-]+$/;
 router.post('/home', async (req, res) => {
   try {
     const profile = req.body?.profile || req.body || {};
+    const userId = typeof req.body?.userId === 'string' ? req.body.userId.trim().slice(0, 128) : '';
     const forceRefresh = Boolean(req.body?.forceRefresh);
     const rotationNonce = typeof req.body?.rotationNonce === 'string' || typeof req.body?.rotationNonce === 'number'
       ? String(req.body.rotationNonce).slice(0, 64)
@@ -27,6 +28,7 @@ router.post('/home', async (req, res) => {
     const refreshNonDaily =
       typeof req.body?.refreshNonDaily === 'boolean' ? req.body.refreshNonDaily : undefined;
     const payload = await generateDiscoverHome(profile, {
+      userId,
       forceRefresh,
       rotationNonce,
       lastArtist,

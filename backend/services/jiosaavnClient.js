@@ -113,6 +113,7 @@ function transformSong(s) {
     playCount: parseInt(info.play_count || s.play_count || 0, 10),
     type: 'song',
     albumId: info.album_id || s.album_id || s.albumid || info.albumid || '',
+    artistId: info.artistMap?.primary_artists?.[0]?.id || s.artistMap?.primary_artists?.[0]?.id || '',
   };
 }
 

@@ -54,7 +54,10 @@ function AppContent() {
         });
 
         queryClient.invalidateQueries({
-          predicate: q => q.queryKey[0] !== 'discover-home' && q.queryKey[0] !== 'discover-chart',
+          predicate: q =>
+            q.queryKey[0] !== 'discover-home' &&
+            q.queryKey[0] !== 'discover-chart' &&
+            q.queryKey[0] !== 'youtube-recommendations',
         });
       } else {
         const { cleanupRealtimeSync } = await import('@/lib/librarySync');

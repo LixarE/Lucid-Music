@@ -91,8 +91,9 @@ function canonicalizeGenre(rawGenre, artistName = '', language = '') {
   if (lower === 'indian pop' || lower === 'indipop') {
     return lang === 'punjabi' ? 'Punjabi Pop' : 'Indian Pop';
   }
-  if (lower === 'bollywood' || lower === 'soundtrack' || lower === 'film') {
-    return DESI_LANGS.has(lang) || !lang ? 'Bollywood' : 'Soundtrack';
+  if (lower === 'bollywood') return 'Bollywood';
+  if (lower === 'soundtrack' || lower === 'film') {
+    return DESI_LANGS.has(lang) ? 'Bollywood' : 'Soundtrack';
   }
   if (lower === 'alternative' || lower === 'alternative rock' || lower === 'indie rock') {
     return 'Alternative';
@@ -210,8 +211,39 @@ async function resolveTopGenres(artists = [], { seedTracks = [], topLanguages = 
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .map(([genre]) => genre);
 
+  const GENRE_NEIGHBORS = {
+    'Rock': ['Alternative', 'Indie', 'Pop', 'Electronic'],
+    'Alternative': ['Indie', 'Rock', 'Pop', 'Electronic'],
+    'Indie': ['Alternative', 'Pop', 'Lo-fi', 'R&B/Soul'],
+    'Metal': ['Rock', 'Alternative', 'Punk', 'Indie'],
+    'Hip-Hop/Rap': ['R&B/Soul', 'Pop', 'Alternative', 'Electronic'],
+    'R&B/Soul': ['Pop', 'Hip-Hop/Rap', 'Indie', 'Lo-fi'],
+    'Pop': ['R&B/Soul', 'Electronic', 'Indie', 'Alternative'],
+    'Electronic': ['Pop', 'Synthwave', 'Alternative', 'Lo-fi'],
+    'Synthwave': ['Electronic', 'Pop', 'Alternative', 'Indie'],
+    'Lo-fi': ['Indie', 'R&B/Soul', 'Electronic', 'Pop'],
+    'Desi Hip Hop': ['Hip-Hop/Rap', 'Punjabi Pop', 'Bollywood', 'Indie'],
+    'Punjabi Pop': ['Desi Hip Hop', 'Bollywood', 'Pop', 'Hip-Hop/Rap'],
+    'Bollywood': ['Indian Pop', 'Sufi', 'Indie', 'Lo-fi'],
+    'Indian Pop': ['Bollywood', 'Punjabi Pop', 'Pop', 'Indie'],
+    'Sufi': ['Bollywood', 'Indie', 'Acoustic', 'Lo-fi'],
+    'K-Pop': ['Pop', 'R&B/Soul', 'Hip-Hop/Rap', 'Electronic'],
+    'Latin Pop': ['Pop', 'Reggaeton', 'R&B/Soul', 'Electronic'],
+  };
+
+  // First expand from neighbors of the user's actually detected genres
   const result = [...sorted.slice(0, limit)];
-  const langs = Array.isArray(topLanguages) && topLanguages.length > 0 ? topLanguages : ['english', 'hindi'];
+  for (const detected of sorted) {
+    if (result.length >= limit) break;
+    const neighbors = GENRE_NEIGHBORS[detected] || [];
+    for (const n of neighbors) {
+      if (result.length >= limit) break;
+      if (!result.includes(n)) result.push(n);
+    }
+  }
+
+  // Only use explicit topLanguages defaults when the user actually has those language signals
+  const langs = Array.isArray(topLanguages) && topLanguages.length > 0 ? topLanguages : [];
   for (const lang of langs) {
     const defaults = LANGUAGE_DEFAULT_GENRES[String(lang || '').toLowerCase()] || [];
     for (const g of defaults) {
@@ -221,8 +253,10 @@ async function resolveTopGenres(artists = [], { seedTracks = [], topLanguages = 
     if (result.length >= limit) break;
   }
 
-  if (result.length === 0) {
-    return ['Pop', 'Hip-Hop/Rap', 'R&B/Soul', 'Indie', 'Alternative'].slice(0, limit);
+  // Neutral global fallback only if neither detected genres nor language signals exist
+  for (const g of ['Pop', 'Hip-Hop/Rap', 'R&B/Soul', 'Rock', 'Indie']) {
+    if (result.length >= limit) break;
+    if (!result.includes(g)) result.push(g);
   }
 
   return result.slice(0, limit);
